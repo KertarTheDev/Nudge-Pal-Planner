@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+VERSION="${VERSION:-${GITHUB_REF_NAME:-dev}}"
+VERSION="${VERSION#v}"
+
+if [[ ! "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "invalid release version: use only letters, digits, dot, underscore, and hyphen" >&2
+  exit 1
+fi
+
+PACKAGE_NAME="nudgepal-planner"
+DIST="$ROOT/dist"
+STAGE="$DIST/$PACKAGE_NAME"
+ZIP="$DIST/$PACKAGE_NAME-v$VERSION.zip"
+
+if ! command -v zip >/dev/null 2>&1; then
+  echo "zip is required to build the release package" >&2
+  exit 1
+fi
+
+if ! command -v sha256sum >/dev/null 2>&1; then
+  echo "sha256sum is required to build release checksums" >&2
+  exit 1
+fi
+
+if ! command -v unzip >/dev/null 2>&1; then
+  echo "unzip is required to verify the release package" >&2
+  exit 1
+fi
+
+bash support/verify-source.sh
+
+rm -rf "$DIST"
+mkdir -p "$STAGE"
+
+cp -R package/. "$STAGE/"
+find "$STAGE" -name '.DS_Store' -delete
+
+if [ -n "$(find "$STAGE" -type l -print -quit)" ]; then
+  echo "release package must not contain symlinks" >&2
+  find "$STAGE" -type l -print >&2
+  exit 1
+fi
+
+mkdir -p "$STAGE/.claude/skills"
+for skill in "$STAGE"/skills/*; do
+  if [ -d "$skill" ]; then
+    cp -R "$skill" "$STAGE/.claude/skills/$(basename "$skill")"
+  fi
+done
+
+if ! diff -qr "$STAGE/skills" "$STAGE/.claude/skills" >/dev/null; then
+  echo "Claude-compatible skills do not match package skills" >&2
+  exit 1
+fi
+
+if [ -n "$(find "$STAGE" -type d -name private -print -quit)" ]; then
+  echo "release package must not contain private/" >&2
+  exit 1
+fi
+
+if [ -n "$(find "$STAGE" -type d -name .git -print -quit)" ]; then
+  echo "release package must not contain .git/" >&2
+  exit 1
+fi
+
+if [ -e "$STAGE/AGENTS.md" ] && [ -e "$STAGE/README.md" ] && [ -e "$STAGE/.gitignore" ]; then
+  :
+else
+  echo "release package is missing required root files" >&2
+  exit 1
+fi
+
+(
+  cd "$DIST"
+  zip -r "$(basename "$ZIP")" "$PACKAGE_NAME" >/dev/null
+  sha256sum "$(basename "$ZIP")" > SHA256SUMS.txt
+  sha256sum -c SHA256SUMS.txt >/dev/null
+)
+
+unzip -t "$ZIP" >/dev/null
+
+if unzip -Z1 "$ZIP" | grep -Ev '^nudgepal-planner(/|$)' >/dev/null; then
+  echo "release archive contains a path outside nudgepal-planner/" >&2
+  exit 1
+fi
+
+if unzip -Z1 "$ZIP" | grep -E '(^|/)(private|\.git)(/|$)' >/dev/null; then
+  echo "release archive contains a forbidden private/ or .git/ path" >&2
+  exit 1
+fi
+
+cat > "$DIST/release-notes.md" <<EOF
+NudgePal Planner v$VERSION
+
+Download the ZIP, extract it into a private folder, open the extracted nudgepal-planner folder in your agentic tool, and ask:
+
+Read AGENTS.md and set up NudgePal Planner for me.
+
+Personal planning data belongs in private/ inside the extracted package. The checksum is available in SHA256SUMS.txt.
+EOF
+
+echo "built $ZIP"
+echo "wrote $DIST/SHA256SUMS.txt"

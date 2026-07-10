@@ -1,0 +1,17 @@
+# Local private user data
+/private/
+/package/private/
+
+# Release artifacts
+/dist/
+/release/
+/*.zip
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+

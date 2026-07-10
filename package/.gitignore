@@ -1,0 +1,8 @@
+# Personal planning data created on first setup
+/private/
+
+# Local noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
