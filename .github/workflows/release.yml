@@ -15,6 +15,8 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-latest
+    env:
+      KILO_CLI_VERSION: 7.4.11
 
     steps:
       - name: Check out source
@@ -22,6 +24,14 @@ jobs:
 
       - name: Install verification tools
         run: sudo apt-get update && sudo apt-get install -y ripgrep
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pinned Kilo CLI
+        run: npm install --global "@kilocode/cli@$KILO_CLI_VERSION"
 
       - name: Validate package source
         run: bash support/verify-source.sh
@@ -35,6 +45,12 @@ jobs:
             VERSION="ci"
           fi
           VERSION="$VERSION" bash support/build-release.sh
+
+      - name: Validate native Kilo discovery
+        run: |
+          set -euo pipefail
+          ZIP="$(find dist -maxdepth 1 -type f -name 'nudgepal-planner-v*.zip' -print -quit)"
+          bash support/verify-kilo-release.sh "$ZIP"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4

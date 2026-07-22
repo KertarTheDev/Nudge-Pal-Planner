@@ -14,7 +14,8 @@ This repository is the public source project for NudgePal Planner. The end-user 
 - Root files are for project development, docs, license, release automation, and contribution context.
 - `package/` contains the files that should appear in the release ZIP.
 - `package/skills/` contains source-of-truth optional Agent Skills.
-- Release automation may copy `package/skills/` into `.claude/skills/` inside the ZIP for Claude Code compatibility.
+- `package/.kilo/agent/` contains the source-of-truth native Kilo agent definition.
+- Release automation copies `package/skills/` into `.kilo/skills/` for Kilo and `.claude/skills/` for Claude Code inside the ZIP.
 - Do not add lowercase `agents.md`; the standard entrypoint is `AGENTS.md`.
 
 ## Privacy Rules

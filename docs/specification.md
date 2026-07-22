@@ -25,6 +25,8 @@ The release package must contain:
 - `templates/`: private workspace starter files.
 - `examples/`: fictional examples.
 - `skills/`: optional Agent Skills.
+- `.kilo/agent/nudgepal-planner.md`: native Kilo primary agent definition.
+- `.kilo/skills/`: copied native Kilo skill discovery layer in release artifacts.
 - `.claude/skills/`: copied skill compatibility layer in release artifacts.
 
 The package must not contain:
@@ -35,6 +37,21 @@ The package must not contain:
 - Symlinks, because release archivers may follow them outside the package tree.
 - Any `private/` user data.
 - Secrets, tokens, or account-specific paths.
+
+The source tree contains the Kilo agent definition under `package/.kilo/agent/`, but not `package/.kilo/skills/`. The build creates the Kilo and Claude skill mirrors from the canonical `package/skills/` tree so the copies cannot drift independently.
+
+## Native Kilo Agent Contract
+
+Current Kilo Code releases must discover `nudgepal-planner` as a project-local primary agent after the release ZIP is extracted and its folder is opened.
+
+- The agent body is a short, non-empty planning prompt. It replaces the provider-specific coding prompt used by built-in agents instead of appending more planning instructions to it.
+- The release-root `AGENTS.md` is still canonical and is loaded by Kilo as workspace instructions.
+- The agent allows questions, denies subagent/task delegation, and exposes only the six bundled NudgePal skills. This keeps unrelated coding skills and subagent descriptions out of planning context.
+- File, shell, and other operational permissions are not redefined by the package. They inherit the user's current Kilo permission policy.
+- The agent does not pin a model or generation settings. Users may select any Kilo-compatible model that can reliably use the required tools.
+- Kilo's own core instructions, applicable global or organization instructions, and runtime tool schemas may still be present. The isolation guarantee concerns the built-in provider coding prompt, unrelated agent instructions, subagents, and skills controlled by this package.
+
+Switching agents changes the active agent prompt but does not erase messages already in the conversation. Users should start a fresh conversation with `nudgepal-planner` selected when earlier coding discussion should not remain in context.
 
 ## Private Data Contract
 
@@ -170,5 +187,6 @@ Agent Skills are optional context-efficiency modules. They must never be the onl
 
 - `package/AGENTS.md` remains authoritative.
 - `package/skills/` stores source-of-truth skills.
+- Release automation copies skills to `.kilo/skills/` for native Kilo discovery.
 - Release automation copies skills to `.claude/skills/` for Claude Code compatibility.
 - Skills are instruction-only in v1.

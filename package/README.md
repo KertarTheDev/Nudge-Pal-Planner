@@ -4,8 +4,29 @@ NudgePal Planner is a local planning workspace for an AI agent. It helps choose 
 
 ## Quick Start
 
+### Kilo Code
+
+1. Install or update to a current Kilo Code extension or CLI release.
+2. Extract the release ZIP and open the extracted `nudgepal-planner/` folder as the workspace. Do not open the parent download folder.
+3. If Kilo was already open when you extracted the package, reload it so project agents are rediscovered.
+4. Open the agent selector that normally shows agents such as Code and select `nudgepal-planner`.
+5. For the cleanest planning context, start a fresh conversation and ask:
+
+```text
+Set up NudgePal Planner for me.
+```
+
+6. Let the agent create `private/`.
+7. Answer only the setup questions that matter: timezone, sleep/wake times, fixed commitments, must-do tasks, and activities worth protecting.
+
+You can switch from Code or another agent to `nudgepal-planner` in an existing conversation. Kilo changes the active agent instructions, but earlier conversation messages remain. Start a fresh conversation when old coding discussion should not be part of the planner's context.
+
+The native agent uses a short planning prompt, loads this folder's authoritative `AGENTS.md`, disables task/subagent delegation, and exposes only the bundled NudgePal skills. It does not choose or pin your model. Kilo's core instructions, applicable global or organization instructions, and ordinary tool schemas still apply.
+
+### Other Agentic Tools
+
 1. Open this folder in your preferred agentic tool.
-2. Ask the agent:
+2. Ask:
 
 ```text
 Read AGENTS.md and set up NudgePal Planner for me.
@@ -17,6 +38,8 @@ Read AGENTS.md and set up NudgePal Planner for me.
 ## Local Model Compatibility
 
 NudgePal works with a local model such as one served by Ollama only when the model runs inside a tool-enabled agent host. The host must be able to load `AGENTS.md`, read and write this workspace, run local Git commands, and provide the current date and timezone. Running `ollama run` as plain chat does not provide those file and Git tools by itself.
+
+In Kilo Code, configure the local provider and model normally, then select `nudgepal-planner`. The package deliberately leaves the model choice to the user.
 
 For a smaller model, keep one workspace conversation but let it load only the route-specific files named in `AGENTS.md`. A 100,000-token context is a safety margin, not a target to fill with every old plan or completion.
 
@@ -141,6 +164,21 @@ The agent should never add a remote to `private/`. If a remote appears, it shoul
 
 ## Troubleshooting
 
+If `nudgepal-planner` does not appear in Kilo's agent selector:
+
+1. Confirm the open workspace is the extracted `nudgepal-planner/` folder containing both `AGENTS.md` and `.kilo/agent/nudgepal-planner.md`.
+2. Reload Kilo or reopen the workspace after extraction.
+3. Update Kilo Code if the project-local agent is still not discovered.
+
+Kilo CLI users can check discovery from the extracted folder with:
+
+```sh
+kilo agent list
+kilo debug skill
+```
+
+The first command should show `nudgepal-planner (primary)`. The skill output should list the six NudgePal skills from this release's `.kilo/skills/` directory.
+
 If `private/` is missing, ask:
 
 ```text
@@ -165,6 +203,6 @@ Use reasonable assumptions and list them.
 
 ## Optional Skills
 
-Some agent tools can load task-specific skills. NudgePal Planner includes optional skills under `skills/`. In release ZIPs, Claude Code-compatible copies are also provided under `.claude/skills/`.
+Some agent tools can load task-specific skills. NudgePal Planner includes the canonical skills under `skills/`. Release ZIPs also contain native Kilo copies under `.kilo/skills/` and Claude Code-compatible copies under `.claude/skills/`.
 
 You do not need to understand or use skills manually. `AGENTS.md` contains the full required workflow.

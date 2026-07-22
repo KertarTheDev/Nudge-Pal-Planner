@@ -9,6 +9,7 @@ It is for people who already know there are many useful things they could do, bu
 NudgePal Planner gives an AI agent a simple file-based planning workspace:
 
 - `AGENTS.md` tells the agent exactly how to behave.
+- `.kilo/agent/nudgepal-planner.md` makes the planner selectable as a native Kilo primary agent without a built-in coding prompt.
 - `templates/` contains starter files for tasks, calendar commitments, recurring routines, activities, projects, reviews, and generated timetables.
 - `private/` is created on the user's machine during setup and stores personal planning data.
 - Local Git inside `private/` keeps a private history of planning changes.
@@ -27,12 +28,20 @@ End users should use a GitHub Release ZIP, not a source checkout.
 1. Open the GitHub Releases page for this repository.
 2. Download the latest `nudgepal-planner-*.zip`.
 3. Extract it into a private folder on your computer.
-4. Open the extracted `nudgepal-planner/` folder in your agentic tool.
-5. Ask:
+4. In current Kilo Code, open the extracted `nudgepal-planner/` folder, reload Kilo if needed, and select the `nudgepal-planner` agent.
+5. Start a fresh conversation and ask:
+
+```text
+Set up NudgePal Planner for me.
+```
+
+When using another agentic tool, ask instead:
 
 ```text
 Read AGENTS.md and set up NudgePal Planner for me.
 ```
+
+Switching to the planner inside an existing Kilo conversation changes the active agent instructions but keeps earlier messages. Use a fresh conversation when old coding context should be absent.
 
 After setup, add tasks and commitments in plain language:
 
@@ -86,6 +95,7 @@ This repository is the public source project. The end-user package lives under `
 Important source files:
 
 - `package/AGENTS.md`: canonical instructions for end-user planning agents.
+- `package/.kilo/agent/nudgepal-planner.md`: native Kilo agent definition.
 - `package/README.md`: quick start shown to users in the release ZIP.
 - `docs/specification.md`: product and privacy contract.
 - `docs/release.md`: release process.
@@ -99,6 +109,8 @@ Before releasing, run:
 ```sh
 bash support/verify-source.sh
 VERSION=0.1.0 bash support/build-release.sh
+npm install --global @kilocode/cli@7.4.11
+bash support/verify-kilo-release.sh dist/nudgepal-planner-v0.1.0.zip
 ```
 
 The release ZIP should be directly usable after extraction. It must not contain root development docs, `.git/`, `private/`, secrets, local paths, or real user planning data.

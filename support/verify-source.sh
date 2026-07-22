@@ -31,7 +31,7 @@ if ! command -v rg >/dev/null 2>&1; then
 fi
 
 echo "== file list =="
-rg --files
+rg --files --hidden -g '!.git/**'
 
 echo "== private/lowercase agents references =="
 rg -n "agents.md|private/" . || true
@@ -62,7 +62,7 @@ fi
 
 while IFS= read -r entry; do
   case "$entry" in
-    AGENTS.md|README.md|.gitignore|templates|examples|skills)
+    AGENTS.md|README.md|.gitignore|.kilo|templates|examples|skills)
       ;;
     *)
       echo "unexpected package root entry: package/$entry" >&2
@@ -101,9 +101,11 @@ require_file LICENSE
 require_file docs/specification.md
 require_file docs/release.md
 require_file docs/local-model-evaluation.md
+require_file support/verify-kilo-release.sh
 require_file package/AGENTS.md
 require_file package/README.md
 require_file package/.gitignore
+require_file package/.kilo/agent/nudgepal-planner.md
 require_file package/templates/data/profile.md
 require_file package/templates/data/planning-rules.md
 require_file package/templates/data/calendar.md
@@ -142,7 +144,64 @@ require_file .github/workflows/release.yml
 require_dir package/templates
 require_dir package/examples
 require_dir package/skills
+require_dir package/.kilo/agent
 require_dir .github/workflows
+
+if [ -e package/.kilo/skills ]; then
+  echo "package/.kilo/skills must be generated only in release artifacts" >&2
+  exit 1
+fi
+
+KILO_AGENT_FILES="$(find package/.kilo -type f -print | sort)"
+if [ "$KILO_AGENT_FILES" != 'package/.kilo/agent/nudgepal-planner.md' ]; then
+  echo "unexpected file under package/.kilo" >&2
+  printf '%s\n' "$KILO_AGENT_FILES" >&2
+  exit 1
+fi
+
+KILO_AGENT='package/.kilo/agent/nudgepal-planner.md'
+require_literal "$KILO_AGENT" 'description: Local-first personal planning'
+require_literal "$KILO_AGENT" 'mode: primary'
+require_literal "$KILO_AGENT" '  question: allow'
+require_literal "$KILO_AGENT" '  task: deny'
+require_literal "$KILO_AGENT" '    "*": deny'
+require_literal "$KILO_AGENT" 'The workspace `AGENTS.md` is already loaded and is authoritative.'
+
+if grep -Eq '^(model|temperature|top_p|steps):' "$KILO_AGENT"; then
+  echo "NudgePal Kilo agent must not pin model or generation settings" >&2
+  exit 1
+fi
+
+KILO_AGENT_PERMISSION_KEYS="$(sed -n '/^permission:$/,/^---$/p' "$KILO_AGENT" | sed -n 's/^  \([a-z][a-z0-9_-]*\):.*/\1/p' | sort)"
+if [ "$KILO_AGENT_PERMISSION_KEYS" != $'question\nskill\ntask' ]; then
+  echo "NudgePal Kilo agent must override only question, skill, and task permissions" >&2
+  printf '%s\n' "$KILO_AGENT_PERMISSION_KEYS" >&2
+  exit 1
+fi
+
+KILO_AGENT_BODY_WORDS="$(awk '
+  /^---$/ { separators++; next }
+  separators >= 2 { words += NF }
+  END { print words + 0 }
+' "$KILO_AGENT")"
+if [ "$KILO_AGENT_BODY_WORDS" -eq 0 ] || [ "$KILO_AGENT_BODY_WORDS" -gt 200 ]; then
+  echo "NudgePal Kilo agent prompt must contain 1 to 200 words" >&2
+  exit 1
+fi
+
+SOURCE_SKILLS="$(find package/skills -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)"
+KILO_AGENT_SKILL_POLICY="$(sed -n '/^  skill:$/,/^---$/p' "$KILO_AGENT" | sed -n 's/^    //p')"
+if grep -Ev '^("\*": deny|[a-z0-9-]+: allow)$' <<<"$KILO_AGENT_SKILL_POLICY" >/dev/null; then
+  echo "NudgePal Kilo agent skill policy may contain only wildcard deny and named allows" >&2
+  printf '%s\n' "$KILO_AGENT_SKILL_POLICY" >&2
+  exit 1
+fi
+KILO_AGENT_SKILLS="$(sed -n 's/^\([a-z0-9-]*\): allow$/\1/p' <<<"$KILO_AGENT_SKILL_POLICY" | sort)"
+if [ "$SOURCE_SKILLS" != "$KILO_AGENT_SKILLS" ]; then
+  echo "NudgePal Kilo agent skill allowlist does not match package skills" >&2
+  diff <(printf '%s\n' "$SOURCE_SKILLS") <(printf '%s\n' "$KILO_AGENT_SKILLS") >&2 || true
+  exit 1
+fi
 
 grep -qx '/private/' package/.gitignore
 grep -qx '/private/' .gitignore
