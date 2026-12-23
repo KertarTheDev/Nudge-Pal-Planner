@@ -30,6 +30,9 @@ pub fn next(s: &str, d: NaiveDate) -> Option<NaiveDate> {
         .find(|x| weekday(s, *x))
 }
 fn occurs(r: Row, d: NaiveDate) -> bool {
+    if let Some(value) = exception(r, d) {
+        return value;
+    }
     let fixed = r.id.starts_with("C-");
     let rule = r.f(if fixed { "repeats" } else { "cadence" });
     let anchor = r
@@ -88,16 +91,43 @@ pub fn recommend(a: &Files, arg: &str) -> Result<String> {
     let now = clock(a)?;
     let today = now.date_naive();
     let start = now.hour() as usize * 60 + now.minute() as usize;
-    for event in all
-        .iter()
-        .filter(|r| r.active() && r.id.starts_with("C-") && occurs(**r, today))
-    {
-        if let Some(at) = minute(event.f("start")) {
-            let end = minute(event.f("end")).unwrap_or(at + 30);
-            if start < end {
-                mins = mins.min(at.saturating_sub(start))
-            }
+    let learned = medians(a);
+    let profile = a.get("data/profile.md").map_or("", String::as_str);
+    let mut constrain = |(s, e): (usize, usize)| {
+        if start < e {
+            mins = mins.min(s.saturating_sub(start))
         }
+    };
+    for event in all.iter().filter(|r| r.active() && r.id.starts_with("C-")) {
+        for range in events(*event, today)? {
+            constrain(range)
+        }
+    }
+    for key in [
+        "Recovery",
+        "Meals",
+        "Commute or travel constraints",
+        "No-go times",
+    ] {
+        for range in field(profile, key).split(',').filter_map(window) {
+            constrain(range)
+        }
+    }
+    if let Some(schedule) = a.get(&format!("schedule/{today}.md")) {
+        for range in schedule.lines().filter_map(|l| {
+            l.strip_prefix("[locked] ")?
+                .split_whitespace()
+                .next()
+                .and_then(window)
+        }) {
+            constrain(range)
+        }
+    }
+    if let Some(end) = minute(field(profile, "Typical sleep time")) {
+        mins = mins.min(end.saturating_sub(start))
+    }
+    if minute(field(profile, "Typical wake time")).is_some_and(|s| s > start) {
+        mins = 0
     }
     let Some(r) = all
         .iter()
@@ -105,7 +135,7 @@ pub fn recommend(a: &Files, arg: &str) -> Result<String> {
         .filter(|r| {
             eligible(&all, *r)
                 && matches!(r.id.split('-').next(), Some("T" | "A"))
-                && r.minutes() <= mins
+                && estimate(*r, &learned) <= mins
                 && r.minutes() > 0
                 && !r
                     .f("earliest_start")
@@ -125,7 +155,7 @@ pub fn recommend(a: &Files, arg: &str) -> Result<String> {
         "{} · {} ({} min)\n{} fits this window. Start with {}. Stop after that step if interrupted.",
         r.title,
         r.id,
-        r.minutes(),
+        estimate(r, &learned),
         r.f("priority"),
         if cue.is_empty() {
             "two minutes of preparation"
@@ -154,6 +184,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
     if !(1900..=9900).contains(&first.year()) {
         return fail("Date outside supported range");
     }
+    let learned = medians(a);
     let mut all = rows(a);
     all.sort_by_key(|r| rank(*r));
     let mut changed = Files::new();
@@ -185,7 +216,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
         let mut advanced = false;
         for r in all.iter().filter(|r| r.active()) {
             if let Some(end) = bounds.get(r.id).copied() {
-                let start = end - Duration::minutes(r.minutes().min(525600) as i64 + 10);
+                let start = end - Duration::minutes(estimate(*r, &learned).min(525600) as i64 + 10);
                 for dep in r
                     .f("depends_on")
                     .split(',')
@@ -213,14 +244,17 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             rank(*r),
         )
     });
+    let mut pending: std::collections::HashSet<_> =
+        all.iter().filter(|r| r.active()).map(|r| r.id).collect();
     while !all.is_empty() {
         let Some(index) = all.iter().position(|r| {
             !r.f("depends_on")
                 .split(',')
-                .any(|id| all.iter().any(|x| x.id == id.trim() && x.active()))
+                .any(|id| pending.contains(id.trim()))
         }) else {
             return fail("Dependency cycle");
         };
+        pending.remove(all[index].id);
         ordered.push(all.remove(index));
     }
     let all = ordered;
@@ -234,7 +268,16 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
         .and_then(|x| x.parse::<usize>().ok())
         .unwrap_or(15)
         .min(100);
-    let mut remaining = std::collections::HashMap::new();
+    let mut remaining: std::collections::HashMap<_, _> = all
+        .iter()
+        .filter(|r| r.id.starts_with("T-"))
+        .map(|r| (r.id, estimate(*r, &learned)))
+        .collect();
+    let transition = field(profile, "Transition minutes")
+        .parse::<usize>()
+        .unwrap_or(10)
+        .min(120);
+    let completed = a.get("data/completed.md").map_or("", String::as_str);
     // Reserve task effort already allocated outside this planning window.
     for (k, v) in a.iter().filter(|(k, _)| k.starts_with("schedule/")) {
         let Some(day) = k[9..]
@@ -263,6 +306,16 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             }
         }
     }
+    let project_actions: std::collections::HashSet<_> = all
+        .iter()
+        .filter(|p| {
+            !p.f("next_action_id").is_empty()
+                && all
+                    .iter()
+                    .any(|s| s.id.starts_with("R-") && s.active() && s.f("project") == p.id)
+        })
+        .map(|p| p.f("next_action_id"))
+        .collect();
     let mut counts = std::collections::HashMap::new();
     let mut caught = false;
     for i in 0..days {
@@ -279,6 +332,33 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             free[start..end].fill(true)
         }
         let mut blocks = vec![];
+        let mut retained = Vec::new();
+        previous_blocks(a, d, start, &mut free, &mut remaining, &mut retained)?;
+        for line in &retained {
+            let mut parts = line.trim_start_matches("[locked] ").split_whitespace();
+            if let Some((_, e)) = parts.next().and_then(window) {
+                for id in parts.take(2) {
+                    if let Some((&task, &0)) = remaining.get_key_value(id) {
+                        latest.insert(task, (d, e));
+                    }
+                }
+            }
+        }
+        use chrono::TimeZone;
+        let zone = now.timezone();
+        let midnight = d.and_hms_opt(0, 0, 0).unwrap();
+        let valid = |m| {
+            zone.from_local_datetime(&(midnight + Duration::minutes(m)))
+                .single()
+                .is_some()
+        };
+        if zone.offset_from_local_datetime(&midnight)
+            != zone.offset_from_local_datetime(&(midnight + Duration::days(1)))
+        {
+            for (m, v) in free.iter_mut().enumerate() {
+                *v &= valid(m as i64) && valid(m as i64 + 1)
+            }
+        }
         let mut risks = vec![];
         for k in [
             "Meals",
@@ -305,31 +385,29 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             risks.push("Assumed availability 09:00-21:00 where missing".into())
         }
         for &r in &all {
-            if !r.active() || !r.id.starts_with("C-") || !occurs(r, d) {
+            if !r.active() || !r.id.starts_with("C-") {
                 continue;
             }
-            let Some(s) = minute(r.f("start")) else {
-                return fail("Missing event start");
-            };
-            let e = minute(r.f("end")).unwrap_or((s + 30).min(1440));
-            if e <= s {
-                return fail("Split overnight events at midnight");
+            for (s, e) in events(r, d)? {
+                if !valid(s as i64) || !valid(e as i64) {
+                    return fail("Calendar time ambiguous or missing at clock change");
+                }
+                if free[s..e]
+                    .iter()
+                    .enumerate()
+                    .any(|(j, v)| !*v && s + j >= start && s + j < end)
+                {
+                    risks.push(format!("Fixed conflict {}", r.id))
+                }
+                free[s..e].fill(false);
+                blocks.push(format!(
+                    "{}-{} {}@{d}-01 {}",
+                    time(s),
+                    time(e),
+                    r.id,
+                    r.title
+                ));
             }
-            if free[s..e]
-                .iter()
-                .enumerate()
-                .any(|(j, v)| !v && s + j >= start && s + j < end)
-            {
-                risks.push(format!("Fixed conflict {}", r.id))
-            }
-            free[s..e].fill(false);
-            blocks.push(format!(
-                "{}-{} {}@{d}-01 {}",
-                time(s),
-                time(e),
-                r.id,
-                r.title
-            ))
         }
         let capacity = free.iter().filter(|v| **v).count();
         let buffer = (capacity * percent).div_ceil(100);
@@ -340,7 +418,14 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             risks.push("60 min reserved for catch-up".into())
         }
         let mut used = 0;
-        for &r in &all {
+        for (&r, occurrence) in all.iter().flat_map(|r| {
+            let times = if r.id.starts_with("A-") || r.id.starts_with("R-") {
+                daily_count(*r)
+            } else {
+                1
+            };
+            (1..=times).map(move |n| (r, n))
+        }) {
             let repeated = r.id.starts_with("R-") || r.id.starts_with("A-");
             if !repeated && !r.id.starts_with("T-") || !r.active() {
                 continue;
@@ -369,30 +454,54 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             let count = counts.entry((r.id, period)).or_insert_with(|| {
                 let mon = period;
                 (0..span)
-                    .filter(|j| {
-                        let x = mon + Duration::days(*j);
-                        let key = format!("{}@{x}-", r.id);
-                        a.get("data/completed.md").is_some_and(|v| v.contains(&key))
-                            || ((x < first || x >= first + Duration::days(days))
-                                && a.get(&format!("schedule/{x}.md"))
-                                    .is_some_and(|v| v.contains(&key)))
+                    .map(|j| {
+                        let x = mon + Duration::days(j);
+                        (1..=daily_count(r))
+                            .filter(|n| {
+                                let key = format!("{}@{x}-{n:02}", r.id);
+                                completed.contains(&key)
+                                    || ((x < first || x >= first + Duration::days(days))
+                                        && x >= today
+                                        && a.get(&format!("schedule/{x}.md"))
+                                            .is_some_and(|v| v.contains(&key)))
+                            })
+                            .count()
                     })
-                    .count()
+                    .sum()
             });
-            if repeated
-                && (if goal > 0 {
-                    *count >= goal
-                } else {
-                    !occurs(r, d)
-                })
-            {
-                continue;
-            }
-            if repeated
-                && a.get("data/completed.md")
-                    .is_some_and(|v| v.contains(&format!("{}@{d}-", r.id)))
-            {
-                continue;
+            let key = format!("{}@{d}-{occurrence:02}", r.id);
+            if repeated {
+                if exception(r, d) == Some(false) || completed.contains(&key) {
+                    continue;
+                }
+                if retained.iter().any(|line| line.contains(&key)) {
+                    *count += 1;
+                    continue;
+                }
+                let missed = d == today
+                    && occurrence == 1
+                    && r.f("next_due").parse::<NaiveDate>().is_ok_and(|x| x < d)
+                    && r.f("last_done") != d.to_string()
+                    && r.f("skip_policy") != "skip missed"
+                    && !r
+                        .f("repeat_until")
+                        .parse::<NaiveDate>()
+                        .is_ok_and(|end| end < d);
+                if goal > 0 {
+                    if (*count >= goal && exception(r, d) != Some(true))
+                        || r.f("repeat_until")
+                            .parse::<NaiveDate>()
+                            .is_ok_and(|x| x < d)
+                        || r.f("next_due").parse::<NaiveDate>().is_ok_and(|x| x > d)
+                    {
+                        continue;
+                    }
+                } else if !occurs(r, d) {
+                    if !missed {
+                        continue;
+                    }
+                    risks.push(format!("Catch-up for missed {}", r.title));
+                }
             }
             if r.f("work_date").parse::<NaiveDate>().is_ok_and(|x| x > d) && r.f("priority") != "P0"
             {
@@ -423,21 +532,18 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                     continue;
                 };
                 task = *t
-            } else if !repeated
-                && all.iter().any(|p| {
-                    p.f("next_action_id") == r.id
-                        && all
-                            .iter()
-                            .any(|s| s.id.starts_with("R-") && s.active() && s.f("project") == p.id)
-                })
-            {
+            } else if !repeated && project_actions.contains(r.id) {
                 continue;
             }
-            let left = remaining.entry(task.id).or_insert(task.minutes());
+            let left = remaining.entry(task.id).or_insert(estimate(task, &learned));
             if repeated && task.id == r.id {
-                *left = r.minutes()
+                *left = estimate(r, &learned)
             }
             if *left == 0 {
+                continue;
+            }
+            if budget == 0 {
+                risks.push(format!("{} overflow {}", r.f("priority"), r.title));
                 continue;
             }
             let mut earliest = 0;
@@ -470,7 +576,11 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             {
                 continue;
             }
-            let mut requested = (*left).min(if repeated { r.minutes() } else { usize::MAX });
+            let mut requested = (*left).min(if repeated {
+                estimate(r, &learned)
+            } else {
+                usize::MAX
+            });
             while requested > 0 {
                 let max_block = field(rules, "Maximum focused block")
                     .split_whitespace()
@@ -498,19 +608,35 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                     })
                     .and_then(|l| l.get(..5))
                     .and_then(minute);
-                let slot_for = |n| {
+                let windows = task
+                    .f("preferred_windows")
+                    .split(',')
+                    .filter_map(window)
+                    .collect::<Vec<_>>();
+                let slot_for = |n: usize| {
                     free[..limit]
                         .windows(n)
                         .enumerate()
                         .skip(earliest)
                         .filter(|(_, w)| w.iter().all(|b| *b))
-                        .min_by_key(|(i, _)| previous.map_or(*i, |v| v.abs_diff(*i)))
+                        .min_by_key(|(i, _)| {
+                            let period = match i {
+                                0..720 => "Morning",
+                                720..1020 => "Afternoon",
+                                _ => "Evening",
+                            };
+                            let mismatch = !task.f("energy").is_empty()
+                                && !field(profile, period).eq_ignore_ascii_case(task.f("energy"));
+                            let outside = !windows.is_empty()
+                                && !windows.iter().any(|(s, e)| i >= s && *i + n <= *e);
+                            (outside, mismatch, previous.map_or(*i, |v| v.abs_diff(*i)))
+                        })
                         .map(|(i, _)| i)
                 };
-                let mut slot = slot_for(n);
+                let mut slot = if n <= budget { slot_for(n) } else { None };
                 if !repeated && task.f("splittable") == "yes" {
                     while n > 10 && (n > budget || slot.is_none()) {
-                        n -= 5;
+                        n = (n - 5).min(budget.max(10));
                         slot = slot_for(n)
                     }
                 }
@@ -520,12 +646,8 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                 }
                 let s = slot.unwrap();
                 let e = s + n;
-                free[s..(e + 10).min(1440)].fill(false);
-                let id = if repeated {
-                    format!("{}@{d}-01", r.id)
-                } else {
-                    r.id.into()
-                };
+                free[s.saturating_sub(transition)..(e + transition).min(1440)].fill(false);
+                let id = if repeated { key.clone() } else { r.id.into() };
                 blocks.push(format!(
                     "{}-{} {id} {} {}",
                     time(s),
@@ -537,6 +659,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                 used += n;
                 *left -= n;
                 requested -= n;
+                earliest = e;
                 if *left == 0 {
                     latest.insert(task.id, (d, e));
                 }
@@ -546,10 +669,13 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                 }
             }
         }
-        blocks.sort();
+        blocks.extend(retained);
+        blocks.sort_by_key(|l| l.split_whitespace().find_map(window));
         let mut occupied = [false; 1440];
         for line in &blocks {
             let Some((s, e)) = line
+                .trim_start_matches("[done] ")
+                .trim_start_matches("[locked] ")
                 .split_whitespace()
                 .next()
                 .and_then(|x| x.split_once('-'))
@@ -619,4 +745,176 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
         }
     }
     Ok(output.join("\n\n"))
+}
+
+fn exception(r: Row, d: NaiveDate) -> Option<bool> {
+    if r.f("except").split(',').any(|x| x.trim().parse() == Ok(d)) {
+        return Some(false);
+    }
+    for pair in r.f("postpone").split(',') {
+        if let Some((from, to)) = pair.trim().split_once('>') {
+            if from.parse() == Ok(d) {
+                return Some(false);
+            }
+            if to.parse() == Ok(d) {
+                return Some(true);
+            }
+        }
+    }
+    None
+}
+
+fn events(r: Row, d: NaiveDate) -> Result<Vec<(usize, usize)>> {
+    let mut ranges = vec![];
+    let today = occurs(r, d);
+    let yesterday = occurs(r, d.pred_opt().ok_or("Date outside supported range")?);
+    if !today && !yesterday {
+        return Ok(ranges);
+    }
+    let s = minute(r.f("start")).ok_or("Missing event start")?;
+    let e = match r.f("end") {
+        "" => s + 30,
+        "24:00" => 1440,
+        end => minute(end).ok_or("Invalid event end")?,
+    };
+    if e == s {
+        return fail("Zero-length calendar event");
+    }
+    if today {
+        ranges.push((s, if e < s { 1440 } else { e.min(1440) }))
+    }
+    if yesterday && (e < s || e > 1440) && e % 1440 > 0 {
+        ranges.push((0, e % 1440))
+    }
+    Ok(ranges)
+}
+
+fn window(text: &str) -> Option<(usize, usize)> {
+    let (s, e) = text.trim().split_once('-')?;
+    let (s, e) = (
+        minute(s.trim())?,
+        if e.trim() == "24:00" {
+            1440
+        } else {
+            minute(e.trim())?
+        },
+    );
+    (s < e).then_some((s, e))
+}
+
+fn medians(a: &Files) -> std::collections::HashMap<String, usize> {
+    let mut history = std::collections::HashMap::<String, Vec<usize>>::new();
+    if let Some(log) = a.get("data/completed.md") {
+        for entry in log.split("\n### ").skip(1) {
+            if let Some(title) = entry.lines().next().and_then(|l| l.splitn(3, " - ").nth(2))
+                && let Ok(n) = field(entry, "actual_min").parse()
+                && (1..=525600).contains(&n)
+            {
+                history.entry(title.to_lowercase()).or_default().push(n)
+            }
+        }
+    }
+    history
+        .into_iter()
+        .filter(|(_, v)| v.len() >= 3)
+        .map(|(title, mut v)| {
+            v.sort_unstable();
+            let n = v.len();
+            (title, (v[(n - 1) / 2] + v[n / 2]) / 2)
+        })
+        .collect()
+}
+fn estimate(r: Row, learned: &std::collections::HashMap<String, usize>) -> usize {
+    if ["estimate_min", "remaining_min", "min_duration"]
+        .iter()
+        .all(|k| r.f(k).is_empty())
+    {
+        learned.get(&r.title.to_lowercase()).copied().unwrap_or(30)
+    } else {
+        r.minutes()
+    }
+}
+
+pub fn daily_count(r: Row) -> usize {
+    r.f("target_frequency")
+        .strip_suffix("/day")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(1)
+        .clamp(1, 24)
+}
+fn previous_blocks(
+    a: &Files,
+    d: NaiveDate,
+    start: usize,
+    free: &mut [bool],
+    remaining: &mut std::collections::HashMap<&str, usize>,
+    blocks: &mut Vec<String>,
+) -> Result<()> {
+    let Some(old) = a.get(&format!("schedule/{d}.md")) else {
+        return Ok(());
+    };
+    for line in old.lines() {
+        let locked = line.starts_with("[locked] ");
+        let done = line.starts_with("[done] ");
+        let raw = line
+            .trim_start_matches("[done] ")
+            .trim_start_matches("[locked] ");
+        let mut terms = raw.split_whitespace();
+        let Some((s, e)) = terms.next().and_then(window) else {
+            continue;
+        };
+        if !locked
+            && !done
+            && (s >= start || terms.clone().next().is_some_and(|id| id.starts_with("C-")))
+        {
+            continue;
+        }
+        if !done && !locked && e <= start {
+            continue;
+        }
+        if locked || !done {
+            for id in terms.take(2) {
+                if let Some(n) = remaining.get_mut(id) {
+                    *n = n.saturating_sub(e - s);
+                }
+            }
+        }
+        free[s..e].fill(false);
+        blocks.push(line.to_string());
+    }
+    Ok(())
+}
+
+pub fn lock(a: &mut Files, arg: &str, lock: bool) -> Result<String> {
+    let (day, at) = arg.split_once(' ').ok_or("Specify YYYY-MM-DD HH:MM")?;
+    let day = day.parse::<NaiveDate>()?;
+    let start = minute(at).ok_or("Specify HH:MM")?;
+    let file = a
+        .get_mut(&format!("schedule/{day}.md"))
+        .ok_or("No plan for that day")?;
+    let mut lines = file.lines().map(String::from).collect::<Vec<_>>();
+    for line in &mut lines {
+        let raw = line.trim_start_matches("[locked] ");
+        let mut parts = raw.split_whitespace();
+        if parts
+            .next()
+            .and_then(window)
+            .is_some_and(|(s, _)| s == start)
+            && parts.next().is_some_and(|id| {
+                id.starts_with("T-") || id.starts_with("A-") || id.starts_with("R-")
+            })
+        {
+            *line = if lock {
+                format!("[locked] {raw}")
+            } else {
+                raw.into()
+            };
+            *file = lines.join("\n");
+            return Ok(format!(
+                "{} {day} {at}",
+                if lock { "Locked" } else { "Unlocked" }
+            ));
+        }
+    }
+    fail("No flexible block at that time")
 }

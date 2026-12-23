@@ -13,7 +13,7 @@ case "$arch" in x86_64|aarch64) ;; *) echo "Use 64-bit ARM or x86 Linux"; exit 1
 name=nudgepal-planner-v$version-linux-$arch
 dest="$stage/$name"
 mkdir -p "$dest/examples" dist
-cp target/release/nudgepal package/README.md LICENSE RUSTE-LICENSE support/nudgepal.service "$dest/"
+cp target/release/nudgepal package/README.md LICENSE RUSTE-LICENSE support/nudgepal.service support/benchmark.sh "$dest/"
 if LC_ALL=C grep -aFq "$HOME/" "$dest/nudgepal"; then echo "Host path leaked into executable"; exit 1; fi
 cp package/examples/*.md "$dest/examples/"
 cp .sdk/dependency-sources.json "$dest/ruste-dependencies.json"

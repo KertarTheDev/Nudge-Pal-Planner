@@ -16,6 +16,9 @@ for package in sorted(packages, key=lambda p: (p["name"], p["version"])):
         continue
     root = pathlib.Path(package["manifest_path"]).parent
     files = [f for f in root.iterdir() if f.name.upper().startswith(("LICENSE","LICENCE","NOTICE","COPYING")) and f.is_file()]
+    for directory in (root / "LICENSES", root / "licenses"):
+        if directory.is_dir():
+            files.extend(f for f in directory.rglob("*") if f.is_file() and f.suffix != ".json")
     if not files:
         sys.exit("Missing license file for " + label)
     print(label, package.get("license") or "")

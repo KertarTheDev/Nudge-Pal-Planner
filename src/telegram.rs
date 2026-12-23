@@ -1,11 +1,66 @@
 use super::*;
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
+type Sessions = Arc<Mutex<HashMap<i64, (i64, Session)>>>;
+pub fn final_answer(a: &Files, input: &str, reply: &str) -> String {
+    let q = input.to_lowercase();
+    let text = reply.to_lowercase();
+    if ["decided against", "never mind", "forget it"]
+        .iter()
+        .any(|s| q.contains(s))
+    {
+        return "Nothing saved.".into();
+    }
+    let broad = [
+        "review", "list", "schedule", "plan", "today", "tomorrow", "week", "month", "preview",
+        "compare", "summary",
+    ]
+    .iter()
+    .any(|s| q.split(|c: char| !c.is_alphanumeric()).any(|w| w == *s));
+    let mentions = rows(a)
+        .into_iter()
+        .filter(|r| {
+            text.contains(&r.id.to_lowercase())
+                || (r.title.len() > 4 && text.contains(&r.title.to_lowercase()))
+        })
+        .count();
+    let private_text = rows(a).into_iter().any(|r| {
+        ["notes", "blocked_by"].iter().any(|key| {
+            let value = r.f(key).to_lowercase();
+            value.len() >= 8 && text.contains(&value) && !q.contains(&value)
+        })
+    });
+    if private_text
+        || [
+            "tool_calls",
+            "<think",
+            "</think",
+            "planner data",
+            "current request:",
+            "## records",
+            "- notes:",
+            "- status:",
+            "role\":",
+            "/confirm or /cancel",
+        ]
+        .iter()
+        .any(|s| text.contains(s))
+        || (!broad && mentions > 2)
+    {
+        return "I withheld a reply containing extra planner details. Ask for a specific item or use /now, /today or /list.".into();
+    }
+    reply.into()
+}
 struct Bot {
     home: PathBuf,
     db: Connection,
     token: String,
-    sessions: HashMap<i64, (i64, Session)>,
+    sessions: Sessions,
 }
 fn verified(event: &Value) -> Option<(i64, &str)> {
     let m = &event["message"];
@@ -36,20 +91,36 @@ impl Bot {
         let url = format!("https://api.telegram.org/bot{}/{name}", self.token);
         let result: Value = ureq::post(url)
             .config()
+            .http_status_as_error(false)
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(45)))
             .build()
             .send_json(payload)
-            .map_err(|_| "Telegram unavailable")?
+            .map_err(|err| match err {
+                ureq::Error::HostNotFound => "retry:10",
+                ureq::Error::Io(ref e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    "retry:10"
+                }
+                _ => "Telegram unavailable",
+            })?
             .body_mut()
             .read_json()
             .map_err(|_| "Telegram response unavailable")?;
         if result["ok"] != true {
+            if let Some(429 | 500..=599) = result["error_code"].as_u64() {
+                return fail(format!(
+                    "retry:{}",
+                    result["parameters"]["retry_after"]
+                        .as_u64()
+                        .unwrap_or(10)
+                        .clamp(1, 86400)
+                ));
+            }
             return fail("Telegram rejected request");
         }
         Ok(result["result"].clone())
     }
-    fn buttons(&self, id: i64, rev: i64, msg: &str) -> Result<Value> {
+    fn buttons(&self, id: i64, rev: i64, msg: &str, uid: i64) -> Result<Value> {
         let mut buttons = vec![];
         for (name, cmd) in if msg.contains("/confirm or /cancel") {
             vec![("Confirm", "/confirm"), ("Cancel", "/cancel")]
@@ -61,6 +132,11 @@ impl Bot {
                 ("Help", "/help"),
             ]
         } {
+            let cmd = if matches!(cmd, "/confirm" | "/cancel") {
+                format!("{cmd}@{uid}")
+            } else {
+                cmd.into()
+            };
             let token:String=self.db.query_row("INSERT INTO buttons VALUES(lower(hex(randomblob(16))),?,?,?,unixepoch()+600) RETURNING token",params![id,rev,cmd],|r|r.get(0))?;
             buttons.push(json!({"text":name,"callback_data":token}));
         }
@@ -85,52 +161,46 @@ impl Bot {
         let cmd:Option<String>=self.db.query_row("DELETE FROM buttons WHERE token=? AND id=? AND revision=? AND expires>unixepoch() RETURNING command",params![token,id,rev],|r|r.get(0)).optional()?;
         Ok(cmd.map(|c|json!({"message":{"from":cb["from"],"chat":cb["message"]["chat"],"date":chrono::Utc::now().timestamp(),"text":c}})))
     }
-    fn send(&self, id: i64, revision: i64, msg: &str) -> Result<()> {
+    fn send(&self, uid: i64, id: i64, revision: i64, msg: &str) -> Result<()> {
         let text: Vec<_> = msg.chars().collect();
-        for (index, chunk) in text.chunks(2000).enumerate() {
+        let sent = self.db.query_row(
+            "SELECT sent_chunks FROM deliveries WHERE uid=?",
+            [uid],
+            |r| r.get::<_, u32>(0),
+        )?;
+        for (index, chunk) in text.chunks(2000).enumerate().skip(sent as usize) {
             if self.account(id)?.is_none_or(|(_, rev)| rev != revision) {
                 return fail("Approval changed");
             }
             let mut payload = json!({"chat_id":id,"text":chunk.iter().collect::<String>(),"protect_content":true,"link_preview_options":{"is_disabled":true}});
             if (index + 1) * 2000 >= text.len() {
-                payload["reply_markup"] = self.buttons(id, revision, msg)?;
+                payload["reply_markup"] = self.buttons(id, revision, msg, uid)?;
             }
             self.call("sendMessage", payload)?;
+            self.db.execute(
+                "UPDATE deliveries SET sent_chunks=sent_chunks+1 WHERE uid=?",
+                [uid],
+            )?;
         }
         Ok(())
     }
-    fn process(&mut self, event: &Value) -> Result<()> {
+    fn enqueue(&self, event: &Value) -> Result<()> {
         let update = event["update_id"].as_i64().ok_or("Bad update")?;
         let cb = &event["callback_query"];
         let mapped = self.callback(cb)?;
         if let Some(q) = cb["id"].as_str() {
-            let _ = self.call("answerCallbackQuery", json!({"callback_query_id":q}));
+            let mut payload = json!({"callback_query_id":q});
+            if mapped.is_none() {
+                payload["text"] = json!("Expired button. Send the command again.")
+            }
+            let _ = self.call("answerCallbackQuery", payload);
         }
         if let Some((id, text)) = verified(mapped.as_ref().unwrap_or(event)) {
-            if let Some((path, rev)) = self.account(id)? {
-                let entry = self.sessions.entry(id).or_default();
-                if entry.0 != rev {
-                    *entry = (rev, Session::default())
-                }
-                let age =
-                    chrono::Utc::now().timestamp() - event["message"]["date"].as_i64().unwrap_or(0);
-                let reply = if text == "/start" {
-                    "Welcome to NudgePal. This is a cloud chat. Send a planning request or /help. Set /profile Timezone=Area/City.".into()
-                } else if age > 900 && !text.starts_with("/inbox ") {
-                    "Old request expired. Please send again.".into()
-                } else {
-                    entry.1.run(&path,text,&format!("[tg:{id}:{update}]")).unwrap_or_else(|_|"Request could not be completed. Check the command or contact the local administrator.".into())
-                };
-                if reply.contains("/confirm or /cancel") || matches!(text, "/confirm" | "/cancel") {
-                    self.db.execute(
-                        "DELETE FROM buttons WHERE id=? AND command IN ('/confirm','/cancel')",
-                        [id],
-                    )?;
-                }
-                self.db.execute(
-                    "INSERT OR IGNORE INTO deliveries VALUES(?,?,?,?,'ready')",
-                    params![update, id, rev, reply],
-                )?;
+            if let Some((_, rev)) = self.account(id)? {
+                let stamp = mapped.as_ref().unwrap_or(event)["message"]["date"]
+                    .as_i64()
+                    .unwrap_or(0);
+                self.db.execute("INSERT OR IGNORE INTO jobs(uid,id,revision,stamp,body) SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM deliveries WHERE uid=?)",params![update,id,rev,stamp,text,update])?;
             } else if text == "/start" {
                 self.db
                     .execute("INSERT OR IGNORE INTO requests VALUES(?)", [id])?;
@@ -142,10 +212,146 @@ impl Bot {
         )?;
         Ok(())
     }
+    fn work(&self) -> Result<bool> {
+        // Claim one account at a time. Other workers can serve different accounts.
+        let job=self.db.query_row("UPDATE jobs SET busy=1 WHERE uid=(
+          SELECT j.uid FROM jobs j WHERE NOT EXISTS(SELECT 1 FROM jobs b WHERE b.id=j.id AND b.busy=1)
+          ORDER BY j.uid LIMIT 1) RETURNING uid,id,revision,stamp,body",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,String>(4)?))).optional()?;
+        let Some((update, id, rev, stamp, text)) = job else {
+            return Ok(false);
+        };
+        let result = (|| -> Result<()> {
+            if let Some((path, current)) = self.account(id)?
+                && current == rev
+            {
+                let mut session = self
+                    .sessions
+                    .lock()
+                    .unwrap()
+                    .remove(&id)
+                    .filter(|(v, _)| *v == rev)
+                    .map(|(_, s)| s)
+                    .unwrap_or_default();
+                let age = chrono::Utc::now().timestamp() - stamp;
+                let reply = if text == "/start" {
+                    "Welcome to NudgePal. This is a cloud chat. Send a planning request or /help. Set /profile Timezone=Area/City.".into()
+                } else if age > 900 && !text.starts_with("/inbox ") {
+                    "Old request expired. Please send again.".into()
+                } else {
+                    let (cmd, proposal) = text
+                        .split_once('@')
+                        .filter(|(c, _)| matches!(*c, "/confirm" | "/cancel"))
+                        .map_or((text.as_str(), None), |(cmd, uid)| (cmd, Some(uid)));
+                    if let Some(uid) = proposal
+                        && uid
+                            .parse::<i64>()
+                            .ok()
+                            .is_none_or(|id| Some(id) != session.proposal_id)
+                    {
+                        "That proposal expired. Check the latest request.".into()
+                    } else {
+                        let receipt = format!("[tg:{id}:{update}]");
+                        let authorized = || Ok(self.account(id)?.is_some_and(|(_, v)| v == rev));
+                        match session.run_checked(&path,cmd,&receipt,authorized){
+                            Ok(reply)=>reply,
+                            Err(err)=>match err.to_string().as_str(){
+                                agent::OFFLINE=>agent::OFFLINE.into(),
+                                agent::SETUP=>agent::SETUP.into(),
+                                "No pending decision"=>"No pending decision. Send the request again.".into(),
+                                _=>"Request could not be completed. Check /help or contact the local administrator.".into()
+                            }
+                        }
+                    }
+                };
+                if reply.ends_with("/confirm or /cancel") && session.pending.is_some() {
+                    session.proposal_id = Some(update)
+                }
+                if session.pending.is_none() {
+                    session.proposal_id = None
+                }
+                if self.account(id)?.is_some_and(|(_, v)| v == rev) {
+                    if reply.contains("/confirm or /cancel")
+                        || matches!(text.as_str(), "/confirm" | "/cancel")
+                    {
+                        self.db.execute(
+                            "DELETE FROM buttons WHERE id=? AND (command LIKE '/confirm@%' OR command LIKE '/cancel@%')",
+                            [id],
+                        )?;
+                    }
+                    self.sessions.lock().unwrap().insert(id, (rev, session));
+                    self.db.execute("INSERT OR IGNORE INTO deliveries(uid,id,revision,body,status) VALUES(?,?,?,?,'ready')",params![update,id,rev,reply])?;
+                }
+            }
+            Ok(())
+        })();
+        if result.is_ok() {
+            self.db.execute("DELETE FROM jobs WHERE uid=?", [update])?;
+        } else {
+            self.db
+                .execute("UPDATE jobs SET busy=0 WHERE uid=?", [update])?;
+        }
+        result?;
+        Ok(true)
+    }
+    fn worker(&self) -> Result<Self> {
+        Ok(Self {
+            home: self.home.clone(),
+            token: self.token.clone(),
+            db: database(&self.home)?,
+            sessions: self.sessions.clone(),
+        })
+    }
+    fn background(&self) -> Result<()> {
+        self.db.execute_batch(
+            "UPDATE deliveries SET status='uncertain' WHERE status='sending'; UPDATE jobs SET busy=0; DELETE FROM jobs WHERE uid IN (SELECT uid FROM deliveries);",
+        )?;
+        let workers = env::var("NUDGEPAL_WORKERS")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(2)
+            .clamp(1, 8);
+        for _ in 0..workers {
+            let bot = self.worker()?;
+            thread::spawn(move || {
+                loop {
+                    match bot.work() {
+                        Ok(true) => continue,
+                        Ok(false) => (),
+                        Err(_) => eprintln!("Job interrupted"),
+                    }
+                    thread::sleep(Duration::from_millis(350));
+                }
+            });
+        }
+        let delivery = self.worker()?;
+        thread::spawn(move || {
+            loop {
+                if delivery.flush().is_err() {
+                    eprintln!("Delivery interrupted")
+                }
+                thread::sleep(Duration::from_millis(500))
+            }
+        });
+        let reminders = self.worker()?;
+        thread::spawn(move || {
+            loop {
+                if reminders.reminders().is_err() {
+                    eprintln!("Reminder check interrupted")
+                }
+                thread::sleep(Duration::from_secs(45))
+            }
+        });
+        Ok(())
+    }
+    #[cfg(test)]
+    fn process(&self, event: &Value) -> Result<()> {
+        self.enqueue(event)?;
+        self.work()?;
+        Ok(())
+    }
     fn flush(&self) -> Result<()> {
-        let mut q = self
-            .db
-            .prepare("SELECT uid,id,revision,body FROM deliveries WHERE status='ready'")?;
+        self.db.execute("DELETE FROM deliveries WHERE (expires>0 AND expires<=unixepoch()) OR NOT EXISTS(SELECT 1 FROM accounts a WHERE a.id=deliveries.id AND a.active=1 AND a.revision=deliveries.revision)",[])?;
+        let mut q=self.db.prepare("SELECT uid,id,revision,body FROM deliveries WHERE status='ready' AND retry_at<=unixepoch() ORDER BY uid LIMIT 32")?;
         let jobs = q
             .query_map([], |r| {
                 Ok((
@@ -157,30 +363,65 @@ impl Bot {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for (uid, id, rev, body) in jobs {
-            self.db.execute(
-                "UPDATE deliveries SET status='uncertain' WHERE uid=?",
-                [uid],
-            )?;
-            if self.send(id, rev, &body).is_ok() {
-                self.db
-                    .execute("DELETE FROM deliveries WHERE uid=?", [uid])?;
-            } else {
-                eprintln!("Check uncertain delivery {uid}")
+            if self.db.execute("UPDATE deliveries SET status='sending', attempts=attempts+1 WHERE uid=? AND status='ready'",[uid])?==0{continue}
+            match self.send(uid, id, rev, &body) {
+                Ok(()) => {
+                    self.db
+                        .execute("DELETE FROM deliveries WHERE uid=?", [uid])?;
+                }
+                Err(e) => {
+                    self.retry(uid, &e.to_string())?;
+                }
             }
         }
         Ok(())
     }
+    fn retry(&self, uid: i64, error: &str) -> Result<()> {
+        if let Some(delay) = error
+            .strip_prefix("retry:")
+            .and_then(|v| v.parse::<i64>().ok())
+        && self.db.execute("UPDATE deliveries SET status='ready',retry_at=unixepoch()+max(?,5*(1<<attempts)) WHERE uid=? AND attempts<5",params![delay,uid])?==1{return Ok(())}
+        self.db.execute(
+            "UPDATE deliveries SET status='uncertain' WHERE uid=?",
+            [uid],
+        )?;
+        eprintln!("Review delivery {uid} using accounts deliveries");
+        Ok(())
+    }
+    fn notify(
+        &self,
+        id: i64,
+        rev: i64,
+        key: &str,
+        stamp: &str,
+        body: &str,
+        ttl: i64,
+    ) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        if tx.execute(
+            "INSERT OR IGNORE INTO sent VALUES(?,?,?,?)",
+            params![id, rev, key, stamp],
+        )? == 1
+        {
+            tx.execute("INSERT INTO deliveries(uid,id,revision,body,status,expires) VALUES(-abs(random()),?,?,?,'ready',unixepoch()+?)",params![id,rev,body,ttl])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
     fn reminders(&self) -> Result<()> {
-        let mut q = self.db.prepare("SELECT id FROM accounts WHERE active=1")?;
-        for id in q.query_map([], |r| r.get::<_, i64>(0))? {
-            let id = id?;
+        let ids = self
+            .db
+            .prepare("SELECT id FROM accounts WHERE active=1")?
+            .query_map([], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in ids {
             let Some((path, rev)) = self.account(id)? else {
                 continue;
             };
             let Ok(repo) = Repo::open(&path) else {
                 continue;
             };
-            let a = repo.read()?;
+            let Ok(a) = repo.read() else { continue };
             drop(repo);
             let Ok(now) = clock(&a) else { continue };
             let hour = now.format("%H").to_string().parse::<u32>()?;
@@ -217,6 +458,7 @@ impl Bot {
                 && let Some(schedule) = a.get(&format!("schedule/{day}.md"))
             {
                 for line in schedule.lines() {
+                    let line = line.trim_start_matches("[locked] ");
                     let Some(at) = line.get(..5) else { continue };
                     if line.as_bytes().get(5) != Some(&b'-') {
                         continue;
@@ -230,13 +472,15 @@ impl Bot {
                 }
             }
             for (key, stamp, body) in notices {
-                if self.db.execute(
-                    "INSERT OR IGNORE INTO sent VALUES(?,?,?,?)",
-                    params![id, rev, key, stamp],
-                )? == 1
-                {
-                    self.send(id, rev, &body)?
-                }
+                let t = chrono::NaiveDateTime::parse_from_str(&stamp, "%Y-%m-%d %H:%M")?;
+                self.notify(
+                    id,
+                    rev,
+                    &key,
+                    &stamp,
+                    &body,
+                    300 - (now.naive_local() - t).num_seconds(),
+                )?;
             }
             for r in rows(&a) {
                 if !r.active() {
@@ -246,13 +490,15 @@ impl Bot {
                 let Ok(t) = chrono::NaiveDateTime::parse_from_str(when, "%Y-%m-%d %H:%M") else {
                     continue;
                 };
-                if (0..5).contains(&(now.naive_local() - t).num_seconds().div_euclid(60))
-                    && self.db.execute(
-                        "INSERT OR IGNORE INTO sent VALUES(?,?,?,?)",
-                        params![id, rev, r.id, when],
-                    )? == 1
-                {
-                    self.send(id, rev, &format!("Reminder: {} ({})", r.title, r.id))?;
+                if (0..5).contains(&(now.naive_local() - t).num_seconds().div_euclid(60)) {
+                    self.notify(
+                        id,
+                        rev,
+                        r.id,
+                        when,
+                        &format!("Reminder: {} ({})", r.title, r.id),
+                        300 - (now.naive_local() - t).num_seconds(),
+                    )?;
                 }
             }
         }
@@ -261,10 +507,7 @@ impl Bot {
     fn poll(&mut self) -> Result<()> {
         self.db
             .execute("DELETE FROM buttons WHERE expires<=unixepoch()", [])?;
-        self.flush()?;
-        if self.reminders().is_err() {
-            eprintln!("Reminder check interrupted")
-        }
+
         let cursor = self
             .db
             .query_row(
@@ -279,8 +522,7 @@ impl Bot {
             json!({"offset":cursor,"timeout":20,"allowed_updates":["message","callback_query"]}),
         )?;
         for event in events.as_array().ok_or("Invalid update list")? {
-            self.process(event)?;
-            self.flush()?
+            self.enqueue(event)?
         }
         Ok(())
     }
@@ -289,11 +531,25 @@ fn database(root: &Path) -> Result<Connection> {
     plain(&root.join("accounts.sqlite"))?;
     let db = Connection::open(root.join("accounts.sqlite"))?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY,path TEXT UNIQUE,active INTEGER,revision INTEGER);
+ CREATE TABLE IF NOT EXISTS jobs(uid INTEGER PRIMARY KEY,id INTEGER,revision INTEGER,stamp INTEGER,body TEXT,busy INTEGER DEFAULT 0);
+ CREATE INDEX IF NOT EXISTS jobs_by_user ON jobs(id,busy);
  CREATE TABLE IF NOT EXISTS buttons(token TEXT PRIMARY KEY,id INTEGER,revision INTEGER,command TEXT,expires INTEGER);
  CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS cursor(slot INTEGER PRIMARY KEY,offset INTEGER,stamp INTEGER);
  CREATE TABLE IF NOT EXISTS deliveries(uid INTEGER PRIMARY KEY,id INTEGER,revision INTEGER,body TEXT,status TEXT);
  CREATE TABLE IF NOT EXISTS sent(id INTEGER,revision INTEGER,item TEXT,stamp TEXT,PRIMARY KEY(id,revision,item,stamp));")?;
+    for column in ["attempts", "retry_at", "sent_chunks", "expires"] {
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('deliveries') WHERE name=?)",
+            [column],
+            |r| r.get::<_, bool>(0),
+        )? {
+            db.execute(
+                &format!("ALTER TABLE deliveries ADD COLUMN {column} INTEGER DEFAULT 0"),
+                [],
+            )?;
+        }
+    }
     Ok(db)
 }
 pub fn run(args: &[String]) -> Result<()> {
@@ -306,7 +562,7 @@ pub fn run(args: &[String]) -> Result<()> {
         db,
         home,
         token: String::new(),
-        sessions: HashMap::new(),
+        sessions: Default::default(),
     };
     let action = args.get(2).map(String::as_str).unwrap_or("list");
     if args[1] == "telegram" {
@@ -318,13 +574,49 @@ pub fn run(args: &[String]) -> Result<()> {
         let lock = fs::File::create(p)?;
         fs2::FileExt::try_lock_exclusive(&lock)?;
         b.db.execute("DELETE FROM buttons", [])?;
-        b.token = env::var("TELEGRAM_BOT_TOKEN").map_err(|_| "Set TELEGRAM_BOT_TOKEN")?;
+        b.token = env::var("PLANNER_BOT_KEY")
+            .or_else(|_| env::var("TELEGRAM_BOT_TOKEN"))
+            .map_err(|_| "Set PLANNER_BOT_KEY")?
+            .trim()
+            .into();
+        if b.token.is_empty() {
+            return fail("Empty bot token");
+        }
+        b.background()?;
         loop {
             if b.poll().is_err() {
                 eprintln!("Polling interrupted");
                 std::thread::sleep(Duration::from_secs(5))
             }
         }
+    }
+    if action == "deliveries" {
+        let mut stmt =
+            b.db.prepare("SELECT uid,id,status,attempts FROM deliveries ORDER BY uid")?;
+        for row in stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, u32>(3)?,
+            ))
+        })? {
+            let (uid, id, state, attempts) = row?;
+            println!("{uid} user {id} {state} attempts {attempts}")
+        }
+        return Ok(());
+    }
+    if matches!(action, "retry" | "dismiss") {
+        let uid = args.get(3).ok_or("Specify delivery ID")?.parse::<i64>()?;
+        let sql = if action == "retry" {
+            "UPDATE deliveries SET status='ready',attempts=0,retry_at=0 WHERE uid=? AND status='uncertain'"
+        } else {
+            "DELETE FROM deliveries WHERE uid=? AND status='uncertain'"
+        };
+        if b.db.execute(sql, [uid])? != 1 {
+            return fail("No matching uncertain delivery");
+        }
+        return Ok(());
     }
     if action == "list" {
         let mut q =
@@ -366,7 +658,9 @@ pub fn run(args: &[String]) -> Result<()> {
                 "UPDATE accounts SET active=0,revision=revision+1 WHERE id=?",
                 [id],
             )?;
-            b.db.execute("DELETE FROM deliveries WHERE id=?", [id])?;
+            for table in ["deliveries", "jobs", "buttons"] {
+                b.db.execute(&format!("DELETE FROM {table} WHERE id=?"), [id])?;
+            }
         }
         _ => return fail("Use list, approve, bind or revoke"),
     }
@@ -382,11 +676,11 @@ fn rejects_other_chats() {
 #[test]
 fn private_delivery() {
     let temp = tempfile::tempdir().unwrap();
-    let mut bot = Bot {
+    let bot = Bot {
         home: temp.path().into(),
         db: database(temp.path()).unwrap(),
         token: String::new(),
-        sessions: HashMap::new(),
+        sessions: Default::default(),
     };
     for id in [1, 2] {
         let path = temp.path().join(id.to_string());
@@ -415,9 +709,84 @@ fn private_delivery() {
             && !replies.contains("Unapproved")
             && replies.contains("No matching")
     );
-    let buttons = bot.buttons(1, 1, "Ready").unwrap();
+    let buttons = bot.buttons(1, 1, "Ready", 5).unwrap();
     let cb = |id| json!({"from":{"id":id,"is_bot":false},"message":{"chat":{"id":id,"type":"private"}},"data":buttons["inline_keyboard"][0][0]["callback_data"]});
     assert!(bot.callback(&cb(2)).unwrap().is_none());
-    assert!(bot.callback(&cb(1)).unwrap().is_some());
+    bot.process(&json!({"update_id":5,"callback_query":cb(1)}))
+        .unwrap();
+    let body: String = bot
+        .db
+        .query_row("SELECT body FROM deliveries WHERE uid=5", [], |r| r.get(0))
+        .unwrap();
+    assert!(
+        body.contains("Private") && !body.contains("expired"),
+        "{body}"
+    );
     assert!(bot.callback(&cb(1)).unwrap().is_none());
+    bot.process(&event(1, 10, "/undo")).unwrap();
+    bot.process(&event(1, 11, "/confirm@9")).unwrap();
+    let body: String = bot
+        .db
+        .query_row("SELECT body FROM deliveries WHERE uid=11", [], |r| r.get(0))
+        .unwrap();
+    assert!(body.contains("expired"));
+    let question = bot.buttons(1, 1, "/confirm or /cancel", 10).unwrap();
+    let confirm = json!({"from":{"id":1,"is_bot":false},"message":{"chat":{"id":1,"type":"private"}},"data":question["inline_keyboard"][0][0]["callback_data"]});
+    bot.process(&json!({"update_id":12,"callback_query":confirm}))
+        .unwrap();
+    let body: String = bot
+        .db
+        .query_row("SELECT body FROM deliveries WHERE uid=12", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(body, "Reverted");
+    bot.enqueue(&event(1, 6, "/now")).unwrap();
+    bot.db
+        .execute("UPDATE jobs SET busy=1 WHERE uid=6", [])
+        .unwrap();
+    bot.enqueue(&event(1, 7, "/today")).unwrap();
+    bot.enqueue(&event(2, 8, "/review")).unwrap();
+    assert!(bot.work().unwrap());
+    assert!(!bot.work().unwrap());
+    assert!(
+        bot.db
+            .query_row("SELECT count(*) FROM deliveries WHERE uid=8", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap()
+            == 1
+    );
+    bot.retry(8, "retry:30").unwrap();
+    let retry: i64 = bot
+        .db
+        .query_row(
+            "SELECT retry_at-unixepoch() FROM deliveries WHERE uid=8",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(retry >= 29);
+    bot.retry(8, "unknown").unwrap();
+    assert!(
+        bot.db
+            .query_row(
+                "SELECT status='uncertain' FROM deliveries WHERE uid=8",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap()
+    );
+    for _ in 0..2 {
+        bot.notify(1, 1, "test", "test", "Test", 200).unwrap();
+    }
+    assert_eq!(
+        bot.db
+            .query_row("SELECT count(*) FROM deliveries WHERE uid<0", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    let buttons = bot.buttons(1, 1, "Ready", 5).unwrap();
+    bot.db
+        .execute("UPDATE accounts SET active=0 WHERE id=1", [])
+        .unwrap();
+    assert!(bot.callback(&json!({"from":{"id":1,"is_bot":false},"message":{"chat":{"id":1,"type":"private"}},"data":buttons["inline_keyboard"][0][0]["callback_data"]})).unwrap().is_none());
 }

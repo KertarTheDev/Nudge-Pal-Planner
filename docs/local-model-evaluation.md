@@ -125,3 +125,24 @@ separation, relationship types and separation of review questions from planning 
 Model prose can still imply links absent from Markdown. Verify proposed fields and
 measure this in repeated trials. Telegram, full context pressure and the complete
 scenario matrix remain unqualified.
+
+## Context and availability follow-up, 2026-12-23
+
+A 6001-task fictional terminal trial used Qwen4 35B via OpenRouter. The initial
+dense inventory exceeded the intended 100k window at 140608 reported input tokens.
+A tighter byte estimate produced 84529 tokens. After deduplication and adding
+status and minutes to inventory entries, the 256000 configuration used 188085
+reported input tokens. Qwen found the final greenhouse reservation and its
+exhibition goal in 4.5 seconds. HEAD stayed fixed. These are individual samples.
+
+With delegation enabled and 32000 configured, a separate read-only selection call
+identified "Renew passport" outside the main inventory for "replacing my expiring
+travel document". The last turn used 22335 input tokens. This excludes selector
+cost. One request took 4.5 seconds overall. Keep delegation optional. Model speed,
+tokenization, context allocation and cost depend on the server.
+
+One verified private Telegram account confirmed an offline notice, a working Now
+button, inbox capture and confirmed undo. Its temporary workspace contained only
+fictional items. A loopback fixture verified a 503 after staging, recovery on the
+next request and refusal after shutdown. The live Telegram trial used no hosted
+model. Multi-account and retry tests used local fixtures.

@@ -27,3 +27,9 @@ Check the actual CI artifact independently before announcing distribution suppor
 The workflow builds natively on two architectures inside Debian Bookworm, runs
 the extracted model fixture and prints the glibc requirement for each executable.
 Tag builds combine the archives and their checksum list into one draft prerelease.
+
+The SDK also receives support/ruste-connect.patch for a four-second connection timeout.
+Inspect the license and notice inventory including the nested Pi attribution.
+The workflow runs the included benchmark.sh on a disposable local repository for each
+architecture. Compare these numbers only on comparable storage. The local workstation
+build and GitHub builds can have different glibc requirements.

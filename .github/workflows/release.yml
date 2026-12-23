@@ -36,6 +36,7 @@ jobs:
           mkdir extracted
           tar -C extracted -xzf dist/*.tar.gz
           python3 support/model-smoke.py extracted/*/nudgepal
+          bash extracted/*/benchmark.sh extracted/*/nudgepal
           objdump -T extracted/*/nudgepal | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
       - uses: actions/upload-artifact@v4
         with:

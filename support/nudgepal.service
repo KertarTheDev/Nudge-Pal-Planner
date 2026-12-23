@@ -7,8 +7,9 @@ EnvironmentFile=%h/.config/nudgepal/service.env
 ExecStart=%h/.local/bin/nudgepal telegram start
 UMask=0077
 NoNewPrivileges=true
-Restart=on-failure
+Restart=always
 RestartSec=10
+TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target

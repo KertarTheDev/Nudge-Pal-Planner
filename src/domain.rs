@@ -96,23 +96,68 @@ fn words(t: &str) -> Vec<String> {
         .collect()
 }
 pub fn search(a: &Files, q: &str) -> Result<String> {
+    Ok(matches_for(a, q)?.join("\n").chars().take(12000).collect())
+}
+pub fn matches_for(a: &Files, q: &str) -> Result<Vec<String>> {
     let db = rusqlite::Connection::open_in_memory()?;
     db.execute_batch("create virtual table idx using fts5(body,tokenize='porter unicode61')")?;
-    for r in rows(a) {
-        db.execute("insert into idx values(?)", [r.raw])?;
-    }
-    let query = words(q).join(" OR ");
+    let query = words(q)
+        .into_iter()
+        .take(80)
+        .map(|w| format!("\"{w}\""))
+        .collect::<Vec<_>>()
+        .join(" OR ");
     if query.is_empty() {
-        return Ok(String::new());
+        return Ok(vec![]);
     }
+    let tx = db.unchecked_transaction()?;
+    {
+        let mut insert = tx.prepare("insert into idx values(?)")?;
+        for r in rows(a) {
+            insert.execute([r.raw])?;
+        }
+    }
+    tx.commit()?;
     let mut stmt = db.prepare("select body from idx where idx match ? order by rank limit 12")?;
     let items = stmt
         .query_map([query], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(items.join("\n").chars().take(12000).collect())
+    Ok(items)
 }
 fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result<()> {
     let target = value.trim();
+    if !target.is_empty() {
+        let day = |d: &str| d.trim().parse::<NaiveDate>().is_ok();
+        let valid = match key.to_lowercase().as_str() {
+            "priority" => matches!(target, "P0" | "P1" | "P2" | "P3"),
+            "estimate_min" | "remaining_min" => target
+                .parse::<u32>()
+                .is_ok_and(|n| n <= 525600 && (n > 0 || key == "remaining_min")),
+            "date" | "next_due" | "repeat_until" | "work_date" | "earliest_start" => day(target),
+            "due" => {
+                day(target)
+                    || chrono::NaiveDateTime::parse_from_str(target, "%Y-%m-%d %H:%M").is_ok()
+            }
+            "remind" => chrono::NaiveDateTime::parse_from_str(target, "%Y-%m-%d %H:%M").is_ok(),
+            "start" | "end" => {
+                (key == "end" && target == "24:00")
+                    || chrono::NaiveTime::parse_from_str(target, "%H:%M").is_ok()
+            }
+            "except" => target.split(',').all(day),
+            "postpone" => target.split(',').all(|x| {
+                x.split_once('>')
+                    .is_some_and(|(a, b)| day(a) && day(b) && a.trim() < b.trim())
+            }),
+            "target_frequency" if target.ends_with("/day") => target
+                .trim_end_matches("/day")
+                .parse::<u8>()
+                .is_ok_and(|n| (1..=24).contains(&n)),
+            _ => true,
+        };
+        if !valid {
+            return fail(format!("Invalid {key}"));
+        }
+    }
     if target.is_empty() {
         return Ok(());
     }
@@ -245,7 +290,8 @@ pub fn done(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
             .split_once('@')
             .ok_or("Specify occurrence ID@YYYY-MM-DD-01")?;
         let day: NaiveDate = occ.get(..10).ok_or("Bad occurrence")?.parse()?;
-        if occ.get(10..) != Some("-01") || day > d {
+        let times = schedule::daily_count(*r);
+        if !(1..=times).any(|n| occ == format!("{day}-{n:02}")) || day > d {
             return fail("Invalid occurrence");
         }
         if a.get("data/completed.md")
@@ -253,7 +299,18 @@ pub fn done(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
         {
             return fail("Already done");
         }
-        let next = schedule::next(r.f("cadence"), day);
+        let completed = a.get("data/completed.md").map_or("", String::as_str);
+        let all_done = (1..=times).all(|n| {
+            let other = format!("{id}@{day}-{n:02}");
+            other == key || completed.contains(&other)
+        });
+        let next = schedule::next(r.f("cadence"), day).filter(|n| {
+            all_done
+                && !r
+                    .f("next_due")
+                    .parse::<NaiveDate>()
+                    .is_ok_and(|old| old > *n)
+        });
         edit(a, id, "last_done", &d.to_string())?;
         if let Some(next) = next {
             edit(a, id, "next_due", &next.to_string())?
@@ -307,9 +364,9 @@ pub fn clock(a: &Files) -> Result<chrono::DateTime<chrono_tz::Tz>> {
 }
 
 // Optional loopback-only semantic candidate ranking. Never merge on this score.
-pub fn similar(a: &Files, query: &str) -> Result<String> {
+pub fn similar(a: &Files, query: &str) -> Result<Vec<String>> {
     let Ok(model) = env::var("NUDGEPAL_EMBED_MODEL") else {
-        return Ok(String::new());
+        return Ok(vec![]);
     };
     let mut scores = Vec::new();
     let agent = ureq::Agent::config_builder()
@@ -340,9 +397,8 @@ pub fn similar(a: &Files, query: &str) -> Result<String> {
     Ok(scores
         .into_iter()
         .take(6)
-        .map(|(_, s)| s)
-        .collect::<Vec<_>>()
-        .join("\n"))
+        .map(|(_, s)| s.to_owned())
+        .collect())
 }
 
 pub fn review(a: &Files, month: Option<&str>) -> Result<String> {
@@ -446,4 +502,38 @@ pub fn review_facts(a: &Files, month: Option<&str>) -> Result<String> {
         }
     }
     Ok(lines.join("\n"))
+}
+
+// Use lexical similarity as a reason to ask, never as permission to merge.
+pub fn possible_match(a: &Files, title: &str) -> Option<String> {
+    fn tokens(s: &str) -> std::collections::BTreeSet<String> {
+        words(s)
+            .into_iter()
+            .filter(|s| {
+                !matches!(
+                    s.as_str(),
+                    "a" | "an" | "please" | "before" | "new" | "get" | "on" | "at" | "and"
+                )
+            })
+            .map(|s| match s.as_str() {
+                "purchase" | "order" => "buy".into(),
+                "replace" | "renewal" => "renew".into(),
+                "telephone" | "phone" => "call".into(),
+                "luggage" => "suitcase".into(),
+                _ => s,
+            })
+            .collect()
+    }
+    let wanted = tokens(title);
+    rows(a)
+        .into_iter()
+        .filter(|r| !matches!(r.f("status"), "done" | "dropped"))
+        .find(|r| {
+            let other = tokens(r.title);
+            let overlap = wanted.intersection(&other).count();
+            overlap > 0
+                && (overlap == wanted.len().min(other.len())
+                    || overlap * 3 >= wanted.len().max(other.len()) * 2)
+        })
+        .map(|r| r.id.to_owned())
 }

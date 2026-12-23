@@ -1,57 +1,81 @@
+<img src="docs/nudgepal.jpg" width="96" height="96" alt="NudgePal smiling calendar">
+
 # NudgePal Planner
 
-NudgePal turns goals, routines and appointments into a daily plan or one useful next
-action. Run it in a Linux terminal or on your own machine as a private Telegram bot.
+Choose your next action, plan a realistic day and review the week. NudgePal runs in
+a Linux terminal or as a self-hosted Telegram bot. Your plans are editable Markdown
+in local Git. The Rust application embeds RustE and works without Kilo.
 
-**1.0 alpha for Linux x86-64.** This version embeds RustE and runs without a coding
-assistant. Try it with fictional tasks first. See the [qualification roadmap](docs/roadmap.md)
-for limits on recurrence, scheduling and Telegram delivery.
+**Linux alpha** for 64-bit Raspberry Pi OS (ARM64) and x86-64 PCs.
+[Download a prerelease](https://github.com/KertarTheDev/Nudge-Pal-Planner/releases) |
+[Install and configure](package/README.md) |
+[Known limits](docs/roadmap.md) |
+[Tests](docs/local-model-evaluation.md)
 
-[Releases](https://github.com/KertarTheDev/Nudge-Pal-Planner/releases) |
-[Setup and Telegram guide](package/README.md) |
-[Evaluation scenarios](docs/local-model-evaluation.md)
+## Choose a setup
 
-## Try it without a model
+| Where you run it | What you need |
+| --- | --- |
+| Raspberry Pi 4B, 2 GB | 64-bit OS, Git and the aarch64 archive. Run Qwen on a separate LAN server |
+| Linux PC | x86_64 archive and Git. Use local inference or an approved remote endpoint |
+| Terminal without a model | The same binary. Use slash commands for capture, plans, reminders and reviews |
 
-For a Linux alpha release, download the tar.gz and SHA256SUMS.txt into an empty folder.
-With Git installed, run the following from that folder.
+The Pi runs the planner, Telegram poller and private repositories. It does not
+load the model. [Set up a 24/7 Pi service](package/README.md#raspberry-pi-and-lan-qwen)
+or run the same service on a PC. Use one poller per bot token.
+
+## Try a day offline
+
+Download your archive and SHA256SUMS.txt into an empty directory. Install Git first.
 
 ```sh
-sha256sum -c SHA256SUMS.txt &&
-  tar -xzf nudgepal-planner-v*-linux-x86_64.tar.gz &&
-  cd nudgepal-planner-v*-linux-x86_64 &&
+sha256sum --ignore-missing -c SHA256SUMS.txt &&
+  tar -xzf nudgepal-planner-v*-linux-$(uname -m).tar.gz &&
+  cd nudgepal-planner-v*-linux-$(uname -m) &&
   ./nudgepal init "$HOME/.local/share/nudgepal-demo/private"
 ```
 
-At the NudgePal prompt, enter one line at a time.
+Enter one line at a time.
 
 ```text
-/add T Sketch the first screen | estimate_min=25 | energy=low
+/profile Timezone=Europe/London
+/add G Finish the portfolio
+/add T Sketch the opening page | priority=P1 | estimate_min=25 | energy=low
+/add R Walk | target_frequency=2/day | estimate_min=15
 /now 30 low
 /preview tomorrow
-/list
+/plan tomorrow
+/review
 ```
 
-Use `/help` to see the commands. A preview leaves the workspace unchanged.
-Connect a tool-capable model for conversation. The model can propose changes for
-you to review with `/confirm` or discard with `/cancel`.
+Preview leaves Git untouched. A saved plan creates one local commit. Lock a block
+before replanning or use /undo to review and reverse the last decision.
 
-## Where your data goes
+## When the model is available
 
-- Each account uses a separate local Git repository of editable Markdown files.
-  NudgePal refuses workspaces with Git remotes. The files are unencrypted.
-- Local planning commands work offline. A configured inference provider receives
-  planning context and tool results. The default inference address is loopback.
-- The optional Telegram bot sends final replies and configured reminders through
-  Telegram cloud chats. Keep sensitive requests in the local terminal.
+Ask "I have 25 minutes. What will help most with my goal?" or "Do I already have
+a task for replacing my travel document?" The model considers goals, commitments,
+relevant history and active tasks. Rust checks constraints, permissions and commits.
+The context window is configurable. An optional isolated request can check titles
+that did not fit. It has no tools or authority to save changes.
 
-Back up existing workspaces before opening them with the alpha. Older instruction-only
-releases have their own setup instructions in the ZIP.
+If the model server goes offline, chat reports the outage. Local commands such as
+/inbox, /now, /today, /preview and /review keep working. Reminders continue while
+the bot has Telegram access. The next chat request tries the model again.
+
+## Privacy and upgrades
+
+- Approve Telegram users locally. Each has a separate repository, session and history.
+- Only final replies, decision prompts and requested notifications go to Telegram.
+  Cloud chats and model replies can contain personal information.
+- The approved model endpoint receives planner context. There is no cloud fallback.
+- Keep backups. Open an existing standalone private Git workspace in place.
+  NudgePal refuses Git remotes. [Upgrade guide](package/README.md#existing-workspaces).
+- Use fictional data first. Physical Pi and sustained multi-account testing remain open.
 
 ## Build from source
 
-Install Git, stable Rust, a C compiler, curl, tar, ripgrep and Python 3.
-Run these commands from the repository root.
+Install Git, stable Rust with Clippy and rustfmt, a C compiler, curl, tar, ripgrep and Python 3.
 
 ```sh
 bash support/sdk.sh
@@ -59,8 +83,7 @@ bash support/verify-source.sh
 bash support/build-release.sh
 ```
 
-The bootstrap verifies the RustE v0.1.1 SDK and extracts it into the ignored
-`.sdk/` directory. Cargo.lock pins the dependency graph. The test suite uses a
-temporary loopback inference server and fictional Git repositories.
+The bootstrap checks the pinned RustE SDK and applies two small compatibility
+patches. Cargo.lock pins the dependency graph. Tests use fictional workspaces.
 
 [Specification](docs/specification.md) | [Release procedure](docs/release.md)

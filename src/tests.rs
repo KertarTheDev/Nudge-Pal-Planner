@@ -338,3 +338,173 @@ fn background_retains_goals_without_review_questions() {
     assert!(!facts.contains("Was recovery") && !facts.contains("Weekly review"));
     assert!(go(&mut a, "/review").contains("Was recovery"));
 }
+
+#[test]
+fn daily_instances_and_exceptions() {
+    let (_, mut a) = sample();
+    let today = clock(&a).unwrap().date_naive();
+    let tomorrow = today.succ_opt().unwrap();
+    let added = go(
+        &mut a,
+        &format!("/add R Water | target_frequency=2/day | except={tomorrow} | estimate_min=5"),
+    );
+    let id = added.split_whitespace().nth(1).unwrap();
+    let plan = go(&mut a, "/plan tomorrow 2");
+    let next = tomorrow.succ_opt().unwrap();
+    assert!(!plan.contains(&format!("@{tomorrow}")));
+    for n in 1..=2 {
+        assert_eq!(plan.matches(&format!("{id}@{next}-{n:02}")).count(), 1);
+        go(&mut a, &format!("/done {id}@{today}-{n:02}"));
+    }
+    assert!(command(&mut a, &format!("/done {id}@{today}-03")).is_err());
+    assert!(!go(&mut a, "/preview today").contains("Water"));
+}
+
+#[test]
+fn overnight_postponement_and_replan() {
+    let (_, mut a) = sample();
+    let day = clock(&a).unwrap().date_naive().succ_opt().unwrap();
+    let next = day.succ_opt().unwrap();
+    go(
+        &mut a,
+        &format!("/add C Night | date={day} | start=20:00 | end=10:00"),
+    );
+    go(
+        &mut a,
+        &format!(
+            "/add R Yoga | cadence=weekly | next_due={day} | postpone={day}>{next} | estimate_min=15"
+        ),
+    );
+    let plan = go(&mut a, "/plan tomorrow 2");
+    assert!(plan.contains("20:00-24:00") && plan.contains("00:00-10:00"));
+    assert_eq!(plan.matches("Yoga").count(), 1);
+    assert!(plan.contains("10:00-10:15"));
+    go(&mut a, "/add T Reading | estimate_min=15");
+    let id = rows(&a)
+        .into_iter()
+        .find(|r| r.title == "Reading")
+        .unwrap()
+        .id
+        .to_owned();
+    a.insert(
+        format!("schedule/{day}.md"),
+        format!("[locked] 11:00-11:15 {id} Reading\n[done] 09:00-09:30 Past"),
+    );
+    let result = go(&mut a, "/plan tomorrow");
+    assert!(result.contains("[done]") && result.contains("[locked]"));
+    assert_eq!(result.matches("Reading").count(), 1);
+}
+
+#[test]
+fn energy_and_learned_duration() {
+    let (_, mut a) = sample();
+    for n in [10, 20, 80] {
+        let added = go(&mut a, "/add T Read");
+        go(
+            &mut a,
+            &format!("/done {} {n}", added.split_whitespace().nth(1).unwrap()),
+        );
+    }
+    go(&mut a, "/profile Afternoon=high");
+    go(&mut a, "/add T Read | energy=high");
+    assert!(go(&mut a, "/preview tomorrow").contains("12:00-12:20"));
+}
+
+#[test]
+fn privacy_and_duplicate_controls() {
+    let (_, mut a) = sample();
+    for title in ["Buy suitcase", "Call dentist", "Renew passport"] {
+        go(&mut a, &format!("/add T {title}"));
+    }
+    for query in ["Purchase luggage", "Phone the dentist", "Passport renewal"] {
+        assert!(possible_match(&a, query).is_some());
+    }
+    assert!(possible_match(&a, "Buy a ticket").is_none());
+    for text in [
+        "- notes: hidden",
+        "Buy suitcase, Call dentist, Renew passport",
+        "<think>hidden",
+    ] {
+        assert!(telegram::final_answer(&a, "Hello", text).contains("withheld"));
+    }
+    assert_eq!(
+        telegram::final_answer(&a, "I decided against it", "Buy suitcase"),
+        "Nothing saved."
+    );
+}
+
+#[test]
+fn context_pressure_preserves_goal_and_tail_match() {
+    let (_, mut a) = sample();
+    go(&mut a, "/add G Protect family time");
+    let file = a.get_mut("data/tasks.md").unwrap();
+    for n in 1..=8000 {
+        file.push_str(&format!(
+            "\n### T-20251001-{n:04} - Document chapter {n}\n- status: active\n- estimate_min: 35\n"
+        ));
+    }
+    for window in [32000, 64000, 100000, 256000] {
+        let budget = (window - 6500) * 3 / 2;
+        let result = agent::background(&a, "chapter 8000", budget, &mut vec![]).unwrap();
+        assert!(result.contains("Protect family time") && result.contains("chapter 8000"));
+        assert!(result.len() <= budget + 64 && result.contains("Inventory incomplete"));
+    }
+}
+
+#[test]
+fn lock_and_unlock() {
+    let (_, mut a) = sample();
+    go(&mut a, "/add T Sketch | estimate_min=30");
+    let day = clock(&a).unwrap().date_naive().succ_opt().unwrap();
+    go(&mut a, "/plan tomorrow");
+    go(&mut a, &format!("/lock {day} 09:00"));
+    go(&mut a, "/add T Urgent | priority=P0");
+    let locked = go(&mut a, "/plan tomorrow");
+    assert!(locked.contains("[locked] 09:00-09:30"));
+    assert_eq!(locked.matches("Sketch").count(), 1);
+    go(&mut a, &format!("/unlock {day} 09:00"));
+    assert!(!go(&mut a, "/preview tomorrow").contains("[locked]"));
+}
+
+#[test]
+fn isolated_selection_only_returns_source_titles() {
+    let titles = vec![
+        "T-123 Renew passport".to_string(),
+        "T-456 Train tickets".to_string(),
+    ];
+    assert_eq!(
+        agent::select_titles(&titles, r#"["T-456","T-456"]"#).unwrap(),
+        [titles[1].clone()]
+    );
+    for bad in [
+        r#"["T-999"]"#,
+        r#"["T-123 /done"]"#,
+        r#"{"command":"save"}"#,
+    ] {
+        assert!(agent::select_titles(&titles, bad).is_err());
+    }
+}
+
+#[test]
+fn overflow_is_separate_and_contains_no_retrieved_ids() {
+    let (_, mut a) = sample();
+    let f = a.get_mut("data/tasks.md").unwrap();
+    for i in 0..1000 {
+        f.push_str(&format!("\n### T-20251001-{i:04} - Catalogue specimen {i}\n- status: active\n- priority: P3\n- estimate_min: 35\n"));
+    }
+    f.push_str("\n### T-20251001-6001 - Renew passport\n- status: active\n- priority: P1\n- estimate_min: 15\n");
+    let mut overflow = vec![];
+    let prompt = agent::background(
+        &a,
+        "Is replacing my expiring travel document already captured?",
+        38250,
+        &mut overflow,
+    )
+    .unwrap();
+    assert!(!prompt.contains("Renew passport"));
+    assert!(overflow.iter().any(|r| r.title == "Renew passport"));
+    overflow.clear();
+    let prompt = agent::background(&a, "Renew passport", 38250, &mut overflow).unwrap();
+    assert_eq!(prompt.matches("Renew passport").count(), 1);
+    assert!(!overflow.iter().any(|r| r.title == "Renew passport"));
+}

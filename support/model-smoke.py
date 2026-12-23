@@ -7,10 +7,19 @@ class Fixture(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["model"] == "fixture" and body["tools"]
         tool = body["messages"][-1]["role"] != "tool"
+        request = body["messages"][1]["content"].split("Current request: ")[-1]
+        if request == "offline" and not tool:
+            self.send_error(503)
+            return
+        args = {"kind":"T","title":"Fictional test","estimate_min":15}
+        if request == "offline":
+            args["title"] = "Discard this proposal"
+        elif request.startswith("Add task "):
+            args = {"kind":"T","title":request[9:]}
         delta = {"content":"Ready to save."}
         if tool:
             delta = {"tool_calls":[{"index":0,"id":"call_1","type":"function",
-                "function":{"name":"add","arguments":json.dumps({"kind":"T","title":"Fictional test","estimate_min":15})}}]}
+                "function":{"name":"add","arguments":json.dumps(args)}}]}
         self.send_response(200)
         self.send_header("Content-Type","text/event-stream")
         self.end_headers()
@@ -43,3 +52,24 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
             assert "Fictional test" in saved and "- estimate_min: 15" in saved
         finally:
             proc.kill()
+
+    def run(message):
+        return subprocess.run([sys.argv[1],"open",path,message],env=env,
+                              capture_output=True,text=True,timeout=15)
+
+    def head():
+        return subprocess.check_output(["git","-C",path,"rev-parse","HEAD"])
+
+    # The tool staged a write before the server failed. The host must discard it.
+    old = head()
+    result = run("offline")
+    assert result.returncode and "currently unavailable" in result.stderr, result
+    assert old == head() and "Discard this" not in open(path+"/data/tasks.md").read()
+    assert "Saved." in run("Add task Buy suitcase").stdout and head() != old
+    old = head()
+    assert "Possible duplicate" in run("Add task Purchase luggage").stdout
+    assert old == head()
+    server.shutdown()
+    server.server_close()
+    assert "currently unavailable" in run("Server down").stderr
+    assert "Buy suitcase" in run("/list").stdout and old == head()

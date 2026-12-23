@@ -1,0 +1,11 @@
+--- a/crates/local-agent-openai/src/transport.rs
++++ b/crates/local-agent-openai/src/transport.rs
+@@ -129,7 +129,7 @@
+             .http_status_as_error(false)
+             .max_response_header_size(65536)
+             .timeout_global(Some(timeout))
+-            .timeout_connect(Some(timeout.min(Duration::from_secs(30))))
++            .timeout_connect(Some(timeout.min(Duration::from_secs(4))))
+             .tls_config(
+                 ureq::tls::TlsConfig::builder()
+                     .provider(ureq::tls::TlsProvider::Rustls)

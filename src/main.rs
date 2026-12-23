@@ -62,7 +62,8 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
     let d = clock(a)?.date_naive();
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
-            + "\n/undo /confirm /cancel /exit"),
+            + "\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
+        "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
         "/add" => add(a, arg, d),
         "/inbox" => add(a, &format!("I {arg}"), d),
         "/history" if !arg.is_empty() => Ok(a
@@ -135,10 +136,20 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
 #[derive(Default)]
 struct Session {
     history: String,
+    proposal_id: Option<i64>,
     pending: Option<(Files, Files, String)>,
 }
 impl Session {
     fn run(&mut self, path: &Path, input: &str, receipt: &str) -> Result<String> {
+        self.run_checked(path, input, receipt, || Ok(true))
+    }
+    fn run_checked(
+        &mut self,
+        path: &Path,
+        input: &str,
+        receipt: &str,
+        authorized: impl Fn() -> Result<bool>,
+    ) -> Result<String> {
         let repo = Repo::open(path)?;
         let before = repo.read()?;
         if !receipt.is_empty()
@@ -166,6 +177,9 @@ impl Session {
             if old != before {
                 return fail("Workspace changed. Request again");
             }
+            if !authorized()? {
+                return fail("Approval changed");
+            }
             if let Some(head) = action.strip_prefix("undo:") {
                 repo.clean()?;
                 if repo.git(&["rev-parse", "HEAD"])? != head {
@@ -192,10 +206,15 @@ impl Session {
             return fail("Use the local terminal for source history");
         }
 
-        let (reply, actions) = if input.starts_with('/') {
+        let remote = !receipt.is_empty();
+        let mut repo = Some(repo);
+        let (reply, actions) = if input.starts_with('/') && (input != "/approve-model" || remote) {
             (
-                if input.starts_with("/find ") && !receipt.is_empty() {
-                    let q = input[6..].to_lowercase();
+                if remote && matches!(input.split_whitespace().next(), Some("/find")) {
+                    let q = input.get(6..).unwrap_or("").trim().to_lowercase();
+                    if q.is_empty() {
+                        return fail("Specify a search term");
+                    }
                     rows(&a)
                         .into_iter()
                         .filter(|r| r.raw.to_lowercase().contains(&q))
@@ -208,7 +227,17 @@ impl Session {
                 vec![],
             )
         } else {
-            agent::ask(path, &mut a, input, &self.history)?
+            drop(repo.take());
+            match agent::ask(path, &mut a, input, &self.history, remote) {
+                Ok(x) => x,
+                Err(error) => {
+                    if let Some(message) = agent::user_error(error.as_ref()) {
+                        return fail(message);
+                    } else {
+                        return Err(error);
+                    }
+                }
+            }
         };
         if a != before && self.pending.is_some() {
             return fail("Confirm or cancel the pending decision first");
@@ -218,20 +247,64 @@ impl Session {
         } else {
             reply
         };
-        let reply = if a != before && (!actions.is_empty() || input.ends_with(" dropped")) {
-            self.pending = Some((before, a, "save".into()));
-            format!(
-                "{reply}\nProposed changes:\n{}\n/confirm or /cancel",
-                if actions.is_empty() {
-                    input.into()
-                } else {
-                    actions.join("\n")
+        let mut proposed = actions.join("\n");
+        let mut routine = false;
+        if actions.len() == 1
+            && let Some(r) = rows(&a).into_iter().find(|r| {
+                r.id.starts_with("T-") && actions[0].starts_with(&format!("Added {} ", r.id))
+            })
+        {
+            let request = input.trim_end_matches('.').to_lowercase();
+            let request = request.strip_prefix("please ").unwrap_or(&request);
+            let title = r.title.to_lowercase();
+            routine = ["add task ", "add a task to ", "add a task ", "add task: "]
+                .iter()
+                .any(|prefix| request.strip_prefix(prefix) == Some(&title))
+                && actions[0]
+                    .split('|')
+                    .skip(1)
+                    .all(|s| s.trim() == "priority=P2")
+                && !["maybe ", "if ", "consider ", "do not ", "don't "]
+                    .iter()
+                    .any(|s| title.starts_with(s))
+                && !title.contains(['?', '\n'])
+                && !title.contains(" or ");
+            if let Some(id) = possible_match(&before, r.title) {
+                routine = false;
+                proposed +=
+                    &format!("\nPossible duplicate of {id}. Confirm only for a separate task.");
+            }
+        }
+        let reply =
+            if a != before && ((!actions.is_empty() && !routine) || input.ends_with(" dropped")) {
+                self.pending = Some((before, a, "save".into()));
+                format!(
+                    "Proposed changes:\n{}\n/confirm or /cancel",
+                    if actions.is_empty() {
+                        input.into()
+                    } else {
+                        proposed
+                    }
+                )
+            } else {
+                if a != before {
+                    let repo = match repo {
+                        Some(r) => r,
+                        None => Repo::open(path)?,
+                    };
+                    if !authorized()? {
+                        return fail("Approval changed");
+                    }
+                    repo.save(&before, &a, &msg)?;
                 }
-            )
-        } else {
-            repo.save(&before, &a, &msg)?;
-            reply
-        };
+                if routine {
+                    format!("Saved. {proposed}\nUse /undo to revert.")
+                } else if remote && !input.starts_with('/') {
+                    telegram::final_answer(&a, input, &reply)
+                } else {
+                    reply
+                }
+            };
         self.history += &format!("\n{input}\n{reply}");
         if self.history.chars().count() > 12000 {
             self.history = self

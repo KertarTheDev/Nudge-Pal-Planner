@@ -11,7 +11,7 @@ test ! -e agents.md
 grep -qx '/private/' package/.gitignore
 grep -qx '/private/' .gitignore
 grep -qx '/package/private/' .gitignore
-if grep -R -n '[^ -~]' README.md AGENTS.md docs package .github; then exit 1; fi
+if grep -RI -n '[^ -~]' README.md AGENTS.md docs package .github; then exit 1; fi
 if rg --hidden -n -- '-----BEGIN .*PRIVATE KEY-----|/(home|Users)/[A-Za-z0-9._-]+' package; then exit 1; fi
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings

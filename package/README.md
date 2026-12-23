@@ -1,4 +1,4 @@
-# NudgePal Planner for Linux x86-64
+# NudgePal Planner for Linux ARM64 and x86-64
 
 Alpha software. Test on fictional data or a backup first. Git must be installed.
 Protect the workspace and application state with a private OS account. Keep them outside
@@ -36,6 +36,10 @@ Use /done followed by the task ID and optionally actual minutes. For recurring i
 the dated occurrence key from the schedule. Use /undo then /confirm to revert the latest
 commit. /cancel discards the current proposal. Finish pending decisions before exiting.
 Direct commands save immediately except for dropping an item and undo.
+A simple "Add task Buy stamps" can save automatically when the model returns
+that exact task without extra decisions and no likely duplicate is found.
+For other model edits inspect the proposed fields before confirming.
+Review pending proposals in the same session. Restarting discards them.
 
 ## Conversations
 
@@ -65,7 +69,7 @@ No decisions persist from discussion alone. Conversation history is kept in proc
 
 ## Telegram
 
-Create a dedicated bot with BotFather and disable group joining. Supply TELEGRAM_BOT_TOKEN
+Create a dedicated bot with BotFather and disable group joining. Supply PLANNER_BOT_KEY (TELEGRAM_BOT_TOKEN also works)
 through a protected environment. Use the same service user and state settings for these commands.
 
 ```sh
@@ -82,7 +86,8 @@ a request, not approval. Substitute that number for ID below.
 ./nudgepal open "$NUDGEPAL_HOME/user-ID/private"
 ```
 
-Ask a question locally to approve inference for that workspace before bot conversations.
+Run /approve-model locally to approve the exact endpoint and model for that workspace.
+Approval does not need a running model server. Repeat after changing the policy or settings.
 Alternatively bind an existing private repository with `./nudgepal accounts bind ID PATH`.
 Revoke using `./nudgepal accounts revoke ID`. This keeps the files. Run a single poller.
 The optional systemd example assumes the binary is installed in ~/.local/bin and a mode-600
@@ -112,7 +117,166 @@ The hour fields override the default delivery window in local time.
 ```
 
 Use simple time windows and weekly targets. Review saved plans after editing source tasks.
-An estimate defaults to 30 minutes. The scheduler assumes 09:00-21:00 when availability
+Explicit estimates take precedence. Without one, the median of at least three
+same-title actual durations is used, falling back to 30 minutes. The scheduler assumes 09:00-21:00 when availability
 is missing. Enter meals, recovery and commuting as explicit HH:MM-HH:MM ranges.
-Avoid overnight blocks and unsupported free-form calendar rules. The offline scheduler
+An event ending earlier than it starts continues into the next day. The offline scheduler
 uses heuristics. Review its assumptions before relying on a deadline.
+
+## Raspberry Pi and LAN Qwen
+
+Use a 64-bit Raspberry Pi OS installation. Check that `uname -m` reports
+`aarch64` and use the matching archive. The same procedure works on a Linux
+PC with the x86_64 archive. Use Bookworm or newer with Git, CA certificates,
+Bash and systemd. Install the prebuilt executable to avoid compiling on a 2 GB Pi.
+
+From the extracted archive, as the user who will run the bot, run the following.
+
+```sh
+sudo apt-get update
+sudo apt-get install git ca-certificates
+umask 077
+mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "$HOME/.config/nudgepal"
+install -m 755 nudgepal "$HOME/.local/bin/nudgepal"
+install -m 644 nudgepal.service "$HOME/.config/systemd/user/nudgepal.service"
+bash benchmark.sh ./nudgepal "$HOME"
+```
+
+The benchmark creates a temporary repository on the specified filesystem, times
+ten commits and one week of planning, and cleans up. Measure the actual SD card
+or USB SSD. The Pi does no inference. Keep Git local to the bot and use one host
+at a time. A backup should include the entire private repository including .git.
+
+Configure the inference server on your LAN for OpenAI-compatible streaming chat
+and tool calls. Use the model name the server actually exposes. Allow the Pi
+to reach the server and keep the endpoint off the public Internet. Plain HTTP
+on a trusted LAN exposes requests to anyone able to inspect that traffic. Use
+HTTPS for sensitive data. Never forward a port to this bot.
+
+Create the following file once in Bash, replacing the example server and model.
+The token is read silently. If service.env already exists, edit it instead.
+
+```bash
+umask 077
+config="$HOME/.config/nudgepal/service.env"
+if [ ! -e "$config" ]; then
+  read -rsp 'Telegram bot token: ' token
+  echo
+  cat >"$config" <<SETTINGS
+NUDGEPAL_HOME=$HOME/.local/share/nudgepal-bot
+XDG_STATE_HOME=$HOME/.local/state/nudgepal
+PLANNER_BOT_KEY=$token
+NUDGEPAL_URL=http://192.168.1.20:11434/v1
+NUDGEPAL_MODEL=qwen4:35b
+NUDGEPAL_REMOTE=yes
+NUDGEPAL_CONTEXT=256000
+NUDGEPAL_TIMEOUT=180
+NUDGEPAL_WORKERS=2
+NUDGEPAL_DELEGATE=yes
+SETTINGS
+  unset token
+fi
+chmod 600 "$config"
+```
+
+Add NUDGEPAL_KEY if the inference server requires authentication. Use simple
+KEY=value settings in this file. Keep it private and outside Git. The bot and
+terminal must use the same OS user, state directory and inference settings.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now nudgepal.service
+sudo loginctl enable-linger "$(id -un)"
+systemctl --user status nudgepal.service
+```
+
+Send /start privately. Load your own protected settings in a local terminal.
+Confirm the numeric Telegram ID with the user independently before approving.
+A request alone does not prove identity.
+
+```sh
+set -a
+. "$HOME/.config/nudgepal/service.env"
+set +a
+bin="$HOME/.local/bin/nudgepal"
+"$bin" accounts list
+read -rp 'Verified Telegram user ID: ' id
+"$bin" accounts approve "$id"
+"$bin" open "$NUDGEPAL_HOME/user-$id/private" /approve-model
+```
+
+Set /profile Timezone=Europe/London or your own IANA timezone. To use an existing
+repository, use accounts bind instead of approve and run /approve-model on the
+bound path. Each person has a separate approval. Use accounts revoke ID to stop
+access. The service keeps the repository. Restart the service after changing the
+environment file. For troubleshooting use `journalctl --user -u nudgepal.service -n 50`.
+
+### Outages and operations
+
+- If Qwen is powered down, chat reports unavailability. No background replay or
+  fallback provider receives the request. The next request retries automatically.
+  Connection attempts have a four-second connect limit. An unresponsive connected
+  model can take up to NUDGEPAL_TIMEOUT seconds per exchange (5 to 600, default 120).
+- /now, /today, /preview, /plan, /inbox, /review and reminders remain local.
+  Telegram itself needs Internet access. A down Pi cannot send an outage notice.
+- Two workers are enabled by default (range 1 to 8). Each account runs in order.
+  Reminders and outgoing delivery run separately. Most commands expire after 15
+  minutes in the queue. Inbox capture is exempt. Buttons expire after ten minutes.
+- Rate limits and selected retryable failures receive up to five delivery attempts.
+  Run `nudgepal accounts deliveries` to inspect outstanding IDs without message text.
+  For an uncertain delivery check the chat first. Use `nudgepal accounts retry UID`
+  if missing or `nudgepal accounts dismiss UID` if received. Retry can repeat a
+  message if Telegram accepted it before a connection failed. Reminders expire.
+- To switch hosts stop the old service first. Transfer the protected bot home and
+  private Git directories securely. Rebind any changed absolute paths and repeat
+  model approval locally. Never run two pollers for the same token.
+
+### Context and delegation
+
+Match NUDGEPAL_CONTEXT to the server's effective per-request window. The default
+is 100000. The example uses 256000. Larger windows preserve more inventory and
+detail. Compact entries keep status, priority, remaining effort, due date and
+project. Goals, near-term plans and relevant matches have reserved space.
+Set NUDGEPAL_USAGE=yes to show reported last-turn token counts in the terminal.
+The estimate is approximate and depends on language and tokenizer.
+
+NUDGEPAL_DELEGATE=yes enables one extra, isolated title-selection request only
+when inventory overflows and sufficient context is available. It sends the current
+request and a bounded batch of omitted IDs and titles to the same approved model.
+The server must support non-streaming JSON chat in addition to streaming chat.
+No history, tools or Git permissions are supplied. Rust accepts only known IDs.
+The main conversation judges duplicates and goals. Coverage can be incomplete.
+Leave delegation unset to avoid the extra model call. Approval covers this setting.
+
+## Existing workspaces
+
+Back up the complete folder while the old planner is stopped. Verify that
+`git -C PATH remote` is empty and that manual edits are committed. Open the
+existing private repository or its parent with `./nudgepal open PATH`.
+No separate importer is needed. Compatible fields and aliases are read in place.
+Unknown fields remain in records. Review /list and /preview tomorrow before
+saving. Back up custom schedule files before regenerating a date. /undo followed
+by /confirm reverts the latest commit, which can include manual work.
+
+## Adjust a day
+
+```text
+/profile Morning=high
+/profile Afternoon=low
+/profile Transition minutes=15
+/add T Draft article | energy=high | estimate_min=45 | preferred_windows=09:00-11:30
+/add R Stretch | target_frequency=2/day | estimate_min=10
+/add R Water plants | cadence=daily | except=2030-05-07 | postpone=2030-05-10>2030-05-11
+/add C Night shift | date=2030-05-02 | start=22:00 | end=06:00
+/preview today
+/plan today
+```
+
+Use /lock YYYY-MM-DD HH:MM for the start of a saved flexible block and /unlock
+to release it. After interruptions update /edit ID remaining_min 20 and re-run
+/plan today. Completed and locked blocks remain. Elapsed unconfirmed work can
+move forward. Time passing never marks a task done. Energy windows are preferences.
+Enter a completion as /done ID 25 or /done ID@YYYY-MM-DD-02 10 for a second daily
+occurrence. The last number is actual minutes. Use skip_policy=skip missed to
+avoid automatic catch-up of overdue recurring work. Review exceptions manually
+when postponing onto an already occupied recurrence date.

@@ -27,3 +27,19 @@ host procedures. See [roadmap](roadmap.md) for implementation gaps.
 
 Release binaries target x86_64 and aarch64 Linux. On a 64-bit Pi the model runs
 on a separate approved server. Local commands and reminders must survive model outages.
+
+## Deployment and context
+
+A configurable context window (100000 default, 256000 recommended when supported)
+reserves room for the answer and tools. Put goals, project links, near-term plans and
+matching records ahead of background inventory. Preserve structured estimates in
+the inventory. On overflow an optional read-only model call may select candidate IDs
+from omitted titles using the same approved endpoint. No tools, session or other
+accounts enter that call. Validate every returned ID and ask before saving additions
+with incomplete coverage.
+
+Keep Telegram updates and replies in local SQLite queues. Run one job per account at a
+time, with a bounded total worker count. Bind inline confirmations to a proposal and
+account revision. The offline path must handle refused connections and failed inference
+after a staged change without saving or replaying the decision. Reconnect on demand.
+Include a temporary-workspace Git benchmark and a systemd user unit with both builds.

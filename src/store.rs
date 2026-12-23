@@ -201,8 +201,10 @@ impl Repo {
             let p = self.path.join(k);
             folder(p.parent().unwrap())?;
             atomic(&p, v)?;
-            self.git(&["--literal-pathspecs", "add", "--", k])?;
         }
+        let mut stage = vec!["--literal-pathspecs", "add", "--"];
+        stage.extend(a.keys().map(String::as_str));
+        self.git(&stage)?;
         let mut args = vec!["--literal-pathspecs", "commit", "--only", "-qm", msg, "--"];
         args.extend(a.keys().map(String::as_str));
         self.git(&args)?;
@@ -224,7 +226,15 @@ impl Repo {
         let p = self.path.join(".git/np-pending");
         atomic(
             &p,
-            serde_json::to_vec(&(self.git(&["rev-parse", "HEAD"])?, before, &changes, msg))?,
+            serde_json::to_vec(&(
+                self.git(&["rev-parse", "HEAD"])?,
+                before
+                    .iter()
+                    .filter(|(k, _)| changes.contains_key(*k))
+                    .collect::<BTreeMap<_, _>>(),
+                &changes,
+                msg,
+            ))?,
         )?;
         self.write(&changes, msg)?;
         fs::remove_file(p)?;

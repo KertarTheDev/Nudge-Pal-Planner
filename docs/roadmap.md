@@ -1,24 +1,20 @@
-# NudgePal implementation status
+# NudgePal qualification status
 
-The Linux alpha replaces the instruction-only package. The old contract is a behavioral
-reference, not evidence that all workflows pass. Keep qualification work visible here.
+The Linux alpha replaces the instruction-only package. The historical contract
+describes desired behavior. See [live checks](local-model-evaluation.md) for evidence.
 
-| Phase | Delivered | Remaining qualification or work |
+| Area | Delivered | Still to qualify or improve |
 | --- | --- | --- |
-| 0 | Root guidance, embedded policy, historical behavior and test matrix | Maintain alongside application |
-| 1 | Locked RustE SDK, guarded tool registry, terminal approval, mock SSE | OpenRouter Qwen4 35B smoke passed. Context-size trials and local provider tests remain |
-| 2 | In-place Markdown, Git lock, recovery journal, existing field aliases and undo | More legacy variants, interrupted initialization, conflict repair UI |
-| 3 | Typed operations, record relationships, partial progress and completion | Stronger field validation and automatic inbox conversion |
-| 4 | Profile, goals, active inventory, SQLite FTS and optional Ollama similarity | Rebuildable persistent indexes, overflow coverage and measured paraphrase accuracy |
-| 5 | Date-aware constrained placement, dependency bounds, occurrence counting, daily schedule and month view | General recurrence exceptions, multiple same-day occurrences, overnight and DST edges, backtracking, locked blocks and stable partial-day regeneration |
-| 6 | Natural requests and staged changes, confirmation, cancellation and undo | Model writes require confirmation even on routine requests. Pending drafts are process-local |
-| 7 | Dedicated poller, SQLite authorization, per-account workspaces, inline controls and delivery receipts | Disposable bot trials, fair concurrent workers, robust retry and reconciliation UI, per-record local-only policy |
-| 8 | Weekly review, actual minutes, median suggestions, prior-slot preference | Better behavioral calibration, energy placement and automatic recovery from interruptions |
-| 9 | Opt-in daily, weekly, block and task reminders, quiet hours, snooze | Outage and load qualification |
-| 10 | CI, archive, checksum, dependency notices and smoke tests | Hosted CI, clean-machine compatibility and license review before publishing |
+| Engine | RustE v0.1.1, typed capture, approval, shared terminal and Telegram service | More local Qwen server variants and long sessions |
+| Storage | Editable Markdown, in-place aliases, Git transactions, recovery, undo | More legacy layouts, interrupted initialization and conflict repair |
+| Context | Strategic context, FTS, optional local similarity, isolated overflow title selection, 256k trial | Bounded overflow can miss candidates. Measure recall across languages and repeated trials |
+| Planning | Capacity, recovery, dependencies, energy, transitions, historical medians, overnight events, daily instances, exception dates, locked blocks and replanning | Greedy placement can miss feasible schedules. More DST, recurrence and partial-progress cases |
+| Decisions | Routine direct commands and exact simple task captures save automatically | Broader natural language support. Pending proposals are in memory and expire on restart |
+| Telegram | Approved private accounts, independent repositories, bounded workers, durable queues, button checks, retry and operator reconciliation | Two simultaneous live accounts, extended outage tests, finer privacy controls and soak tests |
+| Reminders | Independent worker, local quiet hours, expiring deliveries, deduplication | Real device suspend, network outage and clock changes |
+| Packaging | Native x86-64 and ARM64 CI, archives, license files, checksums, benchmark | Physical 2 GB Pi, real SD card, LAN inference and extended unattended use |
 
-Do not use for safety-critical reminders. Telegram sends final responses only, but generative
-answers may repeat context. In a Qwen4 terminal trial a declined hobby elicited an unrelated task list. Verify final-answer privacy before using Telegram with personal data. Anyone with host file access can inspect the unencrypted repositories.
-Operator approval applies to each model configuration and workspace. Use fictional workspaces
-until live isolation and model evaluations pass. The shared poller currently processes jobs in
-sequence, so a long inference can delay other accounts.
+Telegram carries final replies and enabled reminders. A model can mention unrelated
+facts despite output checks. Keep sensitive data in a separate terminal-only workspace.
+History, queues and repositories are unencrypted on the host. Test with fictional data
+and keep backups. Do not rely on the alpha for safety-critical reminders.
