@@ -52,3 +52,14 @@ duration, title and occurrence history. Completing a project blocks its focus
 sessions while leaving independent routines alone. A member must fit both
 its own available_windows and its project's available_windows. Preferences
 rank feasible slots and cannot override those limits.
+
+## Profile interpretation
+
+Use the same explicit time ranges for /now and scheduling. Read the source
+profile on each request, without copying reservations into the calendar.
+Partial deadlines do not establish a start or duration. /constraints lists
+recognized profile reservations locally. /constraints review uses an approved
+model call without tools. It can ask one question and suggest an existing
+profile daypart for an active project. Validate the response and stage soft
+preferences for confirmation. Never let this review create a hard window.
+Ordinary conversational updates still use guarded tools and confirmation.

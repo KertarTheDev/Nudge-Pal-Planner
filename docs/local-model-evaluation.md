@@ -157,3 +157,12 @@ The alpha.1 CI archives passed checksums and both contained the RustE and Pi
 attribution. Each referenced glibc up to 2.34. The downloaded x86_64 binary
 took 0.545 seconds for ten Git captures and 0.059 seconds for a week and commit
 on the development PC. Measure the Pi separately with the included benchmark.
+
+## Alpha.2 constraint review
+
+A fictional club profile on Qwen4 35B produced an evening preference and a
+question about travel duration. Unconfirmed changes left Git unchanged. The
+loopback test additionally checks confirmation and persistence across processes.
+On a physical ARM64 Pi running the earlier build, the local Git benchmark took
+0.882 seconds for ten captures and 0.149 seconds for a week and one commit.
+Repeat the profile review against the actual LAN server after the upgrade.

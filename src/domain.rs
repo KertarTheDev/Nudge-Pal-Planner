@@ -146,7 +146,7 @@ fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result
             "session_type" => owner.starts_with("R-") && matches!(target, "focus" | "routine"),
             "available_windows" => target
                 .split(',')
-                .all(|w| schedule::availability_window(w).is_some()),
+                .all(|w| constraints::availability_window(w).is_some()),
             "priority" => matches!(target, "P0" | "P1" | "P2" | "P3"),
             "estimate_min" | "remaining_min" => target
                 .parse::<u32>()

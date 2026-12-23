@@ -5,7 +5,18 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert body["model"] == "fixture" and body["tools"]
+        assert body["model"] == "fixture"
+        if body.get("stream") is False:
+            assert "tools" not in body and "scheduling constraints" in body["messages"][0]["content"]
+            project = re.search(r"PRJ-[0-9]+-[0-9]+", body["messages"][1]["content"])[0]
+            choice = {"preferences":[{"id":project,"period":"evening"}],
+                      "question":"When is the studio open?"}
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"choices":[{"message":{"content":json.dumps(choice)}}]}).encode())
+            return
+        assert body["tools"]
         tool = body["messages"][-1]["role"] != "tool"
         request = body["messages"][1]["content"].split("Current request: ")[-1]
         if request == "offline" and not tool:
@@ -69,6 +80,17 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
     old = head()
     assert "Possible duplicate" in run("Add task Purchase luggage").stdout
     assert old == head()
+    assert run("/profile Evening=Studio first").returncode == 0
+    assert run("/add PRJ Studio").returncode == 0
+    old = head()
+    result = run("/constraints review")
+    assert "Prefer evening" in result.stdout and "When is the studio open?" in result.stdout, result
+    assert head() == old
+    result = subprocess.run([sys.argv[1],"open",path],env=env,input="/constraints review\n/confirm\n/exit\n",
+                            capture_output=True,text=True,timeout=15)
+    assert "Saved" in result.stdout and head() != old, result
+    old = head()
+    assert "preferred_windows: evening" in open(path+"/data/projects.md").read()
     server.shutdown()
     server.server_close()
     assert "currently unavailable" in run("Server down").stderr

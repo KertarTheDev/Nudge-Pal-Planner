@@ -297,7 +297,7 @@ pub fn ask(
     let manifest = Manifest::new(
         "nudgepal",
         json!({"root":path.canonicalize()?}),
-        json!({"overflow_title_review":delegate,"model":model,"url":url,"context":context_window,"policy":policy,"embeddings":env::var("NUDGEPAL_EMBED_MODEL").ok(),"remote":remote}),
+        json!({"constraint_review":constraints::REVIEW,"overflow_title_review":delegate,"model":model,"url":url,"context":context_window,"policy":policy,"embeddings":env::var("NUDGEPAL_EMBED_MODEL").ok(),"remote":remote}),
         &registry,
     )?;
     let store = ApprovalStore::open(path, true)?.ok_or("Approval unavailable")?;
@@ -322,6 +322,20 @@ pub fn ask(
     let mut overflow = vec![];
     let mut overview = background(a, input, budget, &mut overflow)?;
     let incomplete = !overflow.is_empty();
+    if input == "/constraints review" {
+        let explicit =
+            constraints::Constraints::read(a.get("data/profile.md").map_or("", String::as_str))
+                .report();
+        let data = json!({"context":overview,"already_applied_profile_rules_and_gaps":explicit});
+        let result=client.json_chat(&json!({
+            "model":model,"stream":false,"max_tokens":2048,
+            "messages":[{"role":"system","content":constraints::REVIEW},{"role":"user","content":data.to_string()}]
+        }))?;
+        let content = result["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or("Missing constraint review")?;
+        return constraints::interpret(a, content);
+    }
     if delegate && incomplete && budget >= 16000 {
         // One isolated request shares the same approved client and HTTP attempt limit.
         let titles = shortlist(&mut client, &model, input, &overflow, budget.min(64000));

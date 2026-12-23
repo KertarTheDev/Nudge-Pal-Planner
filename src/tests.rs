@@ -599,3 +599,89 @@ fn project_routine_is_independent_and_respects_shared_availability() {
             .any(|r| r.id.starts_with("R-") && r.active())
     );
 }
+
+#[test]
+fn profile_commitments_are_day_specific_and_do_not_guess_durations() {
+    let (_, mut a) = sample();
+    go(
+        &mut a,
+        "/profile People who affect scheduling=Club (choir Tue/Thu 09-10, socials weekends, maybe concert Fri 14-16)",
+    );
+    go(
+        &mut a,
+        "/profile Commute or travel constraints=arrive before 08:30 weekdays, leave before 16:30 weekdays",
+    );
+    go(&mut a, "/profile Busy=Tue/Thu 10:00-11:00");
+    let summary = go(&mut a, "/constraints");
+    assert!(summary.contains("Tue/Thu 09:00-10:00") && summary.contains("What exact days"));
+    assert!(!summary.contains("08:30") && !summary.contains("14:00"));
+    go(&mut a, "/add T Practice | estimate_min=45");
+    let before = a.clone();
+    for (date, period) in [
+        ("2030-01-08", "11:00-11:45"),
+        ("2030-01-09", "09:00-09:45"),
+        ("2030-01-10", "11:00-11:45"),
+    ] {
+        assert!(go(&mut a, &format!("/preview {date}")).contains(period));
+    }
+    assert_eq!(a, before);
+    assert!(command(&mut a, "/profile Busy=weekdays before 12:00").is_err());
+    assert_eq!(a, before);
+}
+
+#[test]
+fn soft_project_preference_never_prevents_fallback_or_changes_hard_constraints() {
+    let (_, mut a) = sample();
+    go(&mut a, "/profile Evening=lower energy, pottery first");
+    let p = go(&mut a, "/add PRJ Pottery");
+    let id = p.split_whitespace().nth(1).unwrap();
+    go(
+        &mut a,
+        &format!("/add T Glaze bowl | project={id} | energy=medium | estimate_min=40"),
+    );
+    let before = a.clone();
+    let answer = json!({"preferences":[{"id":id,"period":"evening","available_windows":"10:00-10:15"}],"question":"When is the studio open?"});
+    let (question, actions) = constraints::interpret(&mut a, &answer.to_string()).unwrap();
+    assert_eq!(question, "When is the studio open?");
+    assert_eq!(actions.len(), 1);
+    assert!(!a["data/projects.md"].contains("available_windows"));
+    assert_eq!(a["data/tasks.md"], before["data/tasks.md"]);
+    assert!(go(&mut a, "/preview tomorrow").contains("17:00-17:40"));
+    go(&mut a, "/profile Busy=17:00-21:00");
+    let plan = go(&mut a, "/preview tomorrow");
+    assert!(plan.contains("09:00-09:40") && plan.contains("Outside preferred time"));
+    let old = a.clone();
+    for period in [
+        "09:00-10:00",
+        "morning",
+        "evening",
+        "evening\n- status: done",
+    ] {
+        let bad = json!({"preferences":[{"id":id,"period":period}],"question":""});
+        assert!(
+            constraints::interpret(&mut a, &bad.to_string())
+                .unwrap()
+                .1
+                .is_empty()
+        );
+        assert_eq!(a, old);
+    }
+}
+
+#[test]
+fn busy_excludes_now_and_calendar_remains_visible() {
+    let (_, mut a) = sample();
+    go(&mut a, "/add T Brief | estimate_min=1");
+    go(&mut a, "/profile Busy=00:00-24:00");
+    assert!(go(&mut a, "/now 20").contains("No ready"));
+    go(
+        &mut a,
+        "/add C Visit | repeats=daily | start=09:00 | end=09:30",
+    );
+    let plan = go(&mut a, "/preview tomorrow");
+    assert!(
+        plan.contains("Visit")
+            && plan.contains("Fixed conflict")
+            && plan.contains("overflow Brief")
+    );
+}

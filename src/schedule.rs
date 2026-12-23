@@ -9,10 +9,10 @@ fn time(m: usize) -> String {
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 fn weekday(s: &str, d: NaiveDate) -> bool {
-    let s = s.to_lowercase();
-    s.contains(&d.format("%A").to_string().to_lowercase())
-        || s.contains("weekday") && d.weekday().number_from_monday() < 6
-        || matches!(s.as_str(), "daily" | "every day")
+    s.split(',')
+        .any(|part| constraints::applies(part.trim(), d))
+        || s.to_lowercase()
+            .contains(&d.format("%A").to_string().to_lowercase())
 }
 pub fn next(s: &str, d: NaiveDate) -> Option<NaiveDate> {
     if s == "weekly" {
@@ -103,15 +103,8 @@ pub fn recommend(a: &Files, arg: &str) -> Result<String> {
             constrain(range)
         }
     }
-    for key in [
-        "Recovery",
-        "Meals",
-        "Commute or travel constraints",
-        "No-go times",
-    ] {
-        for range in field(profile, key).split(',').filter_map(window) {
-            constrain(range)
-        }
+    for range in constraints::Constraints::read(profile).on(today) {
+        constrain(range)
     }
     if let Some(schedule) = a.get(&format!("schedule/{today}.md")) {
         for range in schedule.lines().filter_map(|l| {
@@ -264,6 +257,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
     let mut latest = std::collections::HashMap::new();
     let mut output = vec![];
     let profile = a.get("data/profile.md").map_or("", String::as_str);
+    let ruleset = constraints::Constraints::read(profile);
     let rules = a.get("data/planning-rules.md").map_or("", String::as_str);
     let percent = field(rules, "Daily discretionary buffer")
         .split_whitespace()
@@ -319,6 +313,11 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
         })
         .map(|p| p.f("next_action_id"))
         .collect();
+    let project_preferences: std::collections::HashMap<_, _> = all
+        .iter()
+        .filter(|r| r.id.starts_with("PRJ-") && r.active())
+        .map(|r| (r.id, r.f("preferred_windows")))
+        .collect();
     let mut counts = std::collections::HashMap::new();
     let mut caught = false;
     for i in 0..days {
@@ -363,24 +362,11 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             }
         }
         let mut risks = vec![];
-        for k in [
-            "Meals",
-            "Commute or travel constraints",
-            "No-go times",
-            "Recovery",
-        ] {
-            for window in field(profile, k).split(',').filter(|w| !w.is_empty()) {
-                if let Some((s, e)) = window
-                    .trim()
-                    .split_once('-')
-                    .and_then(|(s, e)| Some((minute(s.trim())?, minute(e.trim())?)))
-                    && s < e
-                {
-                    free[s..e].fill(false)
-                } else {
-                    risks.push(format!("Check {k} manually"))
-                }
-            }
+        for (s, e) in ruleset.on(d) {
+            free[s..e].fill(false);
+        }
+        if i == 0 {
+            risks.extend(ruleset.questions().take(1))
         }
         if minute(field(profile, "Typical wake time")).is_none()
             || minute(field(profile, "Typical sleep time")).is_none()
@@ -420,6 +406,8 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             caught = true;
             risks.push("60 min reserved for catch-up".into())
         }
+        let energy_by_period = ["Morning", "Afternoon", "Evening"]
+            .map(|period| constraints::energy(field(profile, period)));
         let mut used = 0;
         for (&r, occurrence) in all.iter().flat_map(|r| {
             let times = if r.id.starts_with("A-") || r.id.starts_with("R-") {
@@ -590,8 +578,13 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             }
             let preferred = if !r.f("preferred_windows").is_empty() {
                 r.f("preferred_windows")
-            } else {
+            } else if !task.f("preferred_windows").is_empty() {
                 task.f("preferred_windows")
+            } else {
+                project_preferences
+                    .get(r.f("project"))
+                    .copied()
+                    .unwrap_or("")
             };
             let windows = preferred
                 .split(',')
@@ -600,6 +593,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             if !preferred.is_empty() && windows.is_empty() {
                 risks.push(format!("Check preferred time for {}", r.id));
             }
+            let need = constraints::energy(task.f("energy"));
             while requested > 0 {
                 let max_block = field(rules, "Maximum focused block")
                     .split_whitespace()
@@ -638,12 +632,18 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                         })
                         .min_by_key(|(i, _)| {
                             let period = match i {
-                                0..720 => "Morning",
-                                720..1020 => "Afternoon",
-                                _ => "Evening",
+                                0..720 => 0,
+                                720..1020 => 1,
+                                _ => 2,
                             };
-                            let mismatch = !task.f("energy").is_empty()
-                                && !field(profile, period).eq_ignore_ascii_case(task.f("energy"));
+                            let mismatch = match need {
+                                None => 0,
+                                Some(need) => match energy_by_period[period] {
+                                    Some(level) if level == need => 0,
+                                    None => 1,
+                                    _ => 2,
+                                },
+                            };
                             let outside = !windows.is_empty()
                                 && !windows.iter().any(|(s, e)| i >= s && *i + n <= *e);
                             (outside, mismatch, previous.map_or(*i, |v| v.abs_diff(*i)))
@@ -817,18 +817,8 @@ fn fits(ranges: &[Window], start: usize, duration: usize) -> bool {
         .any(|&(s, e)| s <= start && start.saturating_add(duration) <= e)
 }
 
-pub fn availability_window(text: &str) -> Option<(&str, Window)> {
-    let text = text.trim();
-    let (days, hours) = text.split_once(' ').unwrap_or(("daily", text));
-    if !matches!(days, "daily" | "weekdays" | "weekends") {
-        return None;
-    }
-    Some((days, window(hours)?))
-}
-
 // Ranges in one record are alternatives. A project and its members must all fit.
 fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Window>> {
-    let weekend = day.weekday().number_from_monday() > 5;
     let project = item.f("project");
     let parent = if project.is_empty() {
         None
@@ -844,12 +834,8 @@ fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Window>> {
             }
             Some(
                 text.split(',')
-                    .filter_map(availability_window)
-                    .filter(|(days, _)| match *days {
-                        "weekdays" => !weekend,
-                        "weekends" => weekend,
-                        _ => true,
-                    })
+                    .filter_map(constraints::availability_window)
+                    .filter(|(days, _)| constraints::applies(days, day))
                     .map(|(_, hours)| hours)
                     .collect(),
             )

@@ -12,9 +12,11 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-Use the 1.0 alpha archives for this guide. Older ZIP releases use Kilo.
-The [native build and packaging checks](https://github.com/KertarTheDev/Nudge-Pal-Planner/actions/runs/51310634747)
-cover both architectures. Both alpha.1 binaries reference glibc up to 2.34.
+Use [v1.0.0-alpha.2](https://github.com/KertarTheDev/Nudge-Pal-Planner/releases/tag/v1.0.0-alpha.2)
+or newer for this guide. Older ZIP releases use Kilo. Alpha.2 fixes legacy timezone
+parsing and scheduling of independent routines in projects. After upgrading,
+repeat /approve-model in each workspace. See the
+[upgrade and scheduling guide](package/README.md#upgrade-from-alpha1).
 
 ## Choose a setup
 

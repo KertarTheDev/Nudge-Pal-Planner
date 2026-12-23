@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 mod agent;
+mod constraints;
 mod domain;
 mod schedule;
 mod store;
@@ -62,7 +63,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
     let date = || clock(a).map(|now| now.date_naive());
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
-            + "\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
+            + "\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
         "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
         "/add" => add(a, arg, date()?),
         "/inbox" => add(a, &format!("I {arg}"), date()?),
@@ -77,8 +78,20 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
             .collect::<Vec<_>>()
             .join("\n")),
         "/find" => search(a, arg),
+        "/constraints" if arg.is_empty() => Ok(constraints::Constraints::read(
+            a.get("data/profile.md").map_or("", String::as_str),
+        )
+        .report()),
         "/profile" => {
             let (k, v) = arg.split_once('=').ok_or("Expected key=value")?;
+            if k.eq_ignore_ascii_case("busy")
+                && !v.trim().is_empty()
+                && !v
+                    .split(',')
+                    .all(|s| constraints::availability_window(s).is_some())
+            {
+                return fail("Use Busy=Tue/Thu 17:00-18:00, weekends 12:00-13:00");
+            }
             if k.eq_ignore_ascii_case("timezone") {
                 timezone(v)?;
             }
@@ -208,7 +221,10 @@ impl Session {
 
         let remote = !receipt.is_empty();
         let mut repo = Some(repo);
-        let (reply, actions) = if input.starts_with('/') && (input != "/approve-model" || remote) {
+        let (reply, actions) = if input.starts_with('/')
+            && input != "/constraints review"
+            && (input != "/approve-model" || remote)
+        {
             (
                 if remote && matches!(input.split_whitespace().next(), Some("/find")) {
                     let q = input.get(6..).unwrap_or("").trim().to_lowercase();
@@ -242,12 +258,20 @@ impl Session {
         if a != before && self.pending.is_some() {
             return fail("Confirm or cancel the pending decision first");
         }
-        let reply = if reply.is_empty() {
+        let reply = if reply.is_empty() && actions.is_empty() {
             "No matching results.".into()
         } else {
             reply
         };
         let mut proposed = actions.join("\n");
+        if input == "/constraints review" && !actions.is_empty() && !reply.is_empty() {
+            let question = if remote {
+                telegram::final_answer(&a, input, &reply)
+            } else {
+                reply.clone()
+            };
+            proposed += &format!("\nAfter confirming or cancelling: {question}");
+        }
         let mut routine = false;
         if actions.len() == 1
             && let Some(r) = rows(&a).into_iter().find(|r| {
@@ -299,7 +323,7 @@ impl Session {
                 }
                 if routine {
                     format!("Saved. {proposed}\nUse /undo to revert.")
-                } else if remote && !input.starts_with('/') {
+                } else if remote && (!input.starts_with('/') || input == "/constraints review") {
                     telegram::final_answer(&a, input, &reply)
                 } else {
                     reply

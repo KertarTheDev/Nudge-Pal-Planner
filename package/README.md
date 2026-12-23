@@ -299,3 +299,57 @@ The preferred_windows field ranks times within those limits. It accepts time
 ranges, morning, afternoon, evening and "evening before bed". The last phrase
 prefers the last two hours before the profile sleep time, starting no earlier
 than 17:00. Use explicit available_windows for another person's actual hours.
+
+## Upgrade from alpha.1
+
+Use a new download directory. Check the checksum and extract only the archive
+for your machine. Stop the service and back up your data and configuration
+before installing. Run these commands from the new extracted directory
+under the original service user. Keep any existing proxy settings.
+
+```sh
+systemctl --user stop nudgepal.service
+install -m 755 nudgepal "$HOME/.local/bin/nudgepal"
+install -m 644 nudgepal.service "$HOME/.config/systemd/user/nudgepal.service"
+systemctl --user daemon-reload
+set -a
+. "$HOME/.config/nudgepal/service.env"
+set +a
+"$HOME/.local/bin/nudgepal" accounts list
+```
+
+For each approved repository run `~/.local/bin/nudgepal open PATH /approve-model`
+in the terminal with its actual path. The approval changes because the tool
+schema and policy have changed. Restart with `systemctl --user start nudgepal.service`.
+Avoid restarts with pending proposals. Saved schedules stay unchanged until
+you explicitly regenerate them. Check /preview tomorrow first.
+
+Whole-hour GMT and UTC offsets in legacy profiles are read directly. A plus sign
+means east of UTC. The IANA names under Etc/GMT retain their opposite sign.
+Use a region/city timezone for fractional offsets and seasonal clock changes.
+If a timezone is invalid, /list and /profile still work.
+
+## Profile constraints
+
+Run /constraints to see the time blocks Rust recognizes in your profile.
+This works offline without changing files. It summarizes profile hours only.
+Calendar entries and individual project availability apply separately.
+
+- A complete range like `Tue/Thu 16-17` in a scheduled activity under
+  "People who affect scheduling" reserves that time. Verify the result because
+  a participant's activity may not require you. The parser recognizes common
+  English weekday abbreviations, weekdays, weekends and daily. It cannot reliably
+  interpret every sentence or exception.
+- For explicit busy windows, use `/profile Busy=Tue/Thu 16:00-17:00, weekends 10:00-11:00`.
+  This replaces the entire Busy field. Keep earlier windows when adding more.
+  Meals, work hours, travel, no-go times and recovery accept ranges too.
+- Deadlines without start and end times do not block an invented interval.
+  Use /constraints review to ask the approved model for the next clarification
+  and possible project preferences. It needs non-streaming chat completions.
+  This review can only propose morning, afternoon or evening for active projects
+  without an existing preference. Use /confirm or /cancel before answering.
+  Confirmed preferences survive a restart. A follow-up in ordinary chat can
+  propose exact availability or busy windows. Check the proposed change.
+- Energy and preferences rank feasible times. They never block a slot. For
+  hard limits on shared work use available_windows on the project or item.
+  Item preferences take priority over inherited project preferences.
