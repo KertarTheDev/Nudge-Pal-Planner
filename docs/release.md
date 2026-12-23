@@ -33,3 +33,7 @@ Inspect the license and notice inventory including the nested Pi attribution.
 The workflow runs the included benchmark.sh on a disposable local repository for each
 architecture. Compare these numbers only on comparable storage. The local workstation
 build and GitHub builds can have different glibc requirements.
+
+For alpha.3, verify forecast cache invalidation, typed edits, six overdue
+items, offline planning and the two no-tool model requests. Repeat workspace
+approval after changing tools, planning policy or background refresh.

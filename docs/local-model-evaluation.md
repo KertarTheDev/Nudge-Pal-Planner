@@ -166,3 +166,21 @@ loopback test additionally checks confirmation and persistence across processes.
 On a physical ARM64 Pi running the earlier build, the local Git benchmark took
 0.882 seconds for ten captures and 0.149 seconds for a week and one commit.
 Repeat the profile review against the actual LAN server after the upgrade.
+
+## Alpha.3 planning trials
+
+A fictional Qwen4 35B OpenRouter trial with two overdue tasks and a shared
+flat initially fell back to local scheduling. With JSON object output and
+4096 output tokens, the next run kept both overdue tasks and deferred late
+drum practice. The two calls used 2836 and 3969 completion tokens. The final
+forecast limit was raised to 6144 for reasoning models. Both runs proposed
+the requested hard project hours through the structured edit tool. Neither
+trial measures the user's LAN endpoint or guarantees consistent judgment.
+
+The local fixture checks the five tool names, a separate strategy and draft
+review, reuse, invalidation after editing the profile and offline fallback.
+
+The optimized alpha.3 Linux binary repeated the same fictional trial with
+the 6144-token cap. Strategy and review used 1518 and 170 completion tokens.
+Both urgent items were scheduled and the noisy activity was deferred. The
+project-hours proposal was intentionally left unconfirmed.

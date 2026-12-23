@@ -217,7 +217,8 @@ environment file. For troubleshooting use `journalctl --user -u nudgepal.service
   fallback provider receives the request. The next request retries automatically.
   Connection attempts have a four-second connect limit. An unresponsive connected
   model can take up to NUDGEPAL_TIMEOUT seconds per exchange (5 to 600, default 120).
-- /now, /today, /preview, /plan, /inbox, /review and reminders remain local.
+- /today, /inbox, /review and reminders remain local. Forecast commands
+  try the approved model first and fall back to local scheduling.
   Telegram itself needs Internet access. A down Pi cannot send an outage notice.
 - Two workers are enabled by default (range 1 to 8). Each account runs in order.
   Reminders and outgoing delivery run separately. Most commands expire after 15
@@ -300,9 +301,60 @@ ranges, morning, afternoon, evening and "evening before bed". The last phrase
 prefers the last two hours before the profile sleep time, starting no earlier
 than 17:00. Use explicit available_windows for another person's actual hours.
 
+## Rolling forecasts
+
+- /horizon previews the seven days starting today. /preview tomorrow considers
+  the week starting tomorrow and shows just tomorrow. /plan tomorrow saves
+  only that day. /plan today 7 saves the rolling week. /plan week still
+  starts on the next Monday.
+- /outlook groups the next 30 days into weeks and a final partial week.
+  It shows calendar minutes, estimated work due, milestones, overdue work and
+  model focus choices when available. Fixed minutes sum event durations.
+  They are not a measure of remaining capacity.
+- /now uses the same model recommendations alongside local time, available
+  minutes, energy and confirmed constraints.
+- For these commands a configured and approved model receives planning data.
+  The first call assesses priorities. A separate review checks the proposed
+  seven days. Neither call has tools. The host validates IDs and times,
+  applies corrections and computes the result. Use an OpenAI-compatible
+  server supporting JSON object output. If review is unavailable, the
+  result says "Local estimate". Direct /plan still saves that result.
+- The in-memory forecast is specific to the workspace, contents and start
+  date. It expires after one hour or on restart. The next request sees
+  Markdown changes immediately. A forecast never rewrites saved schedules.
+  Changes to requested span, existing allocations and the current time can
+  change the slots. Lock commitments you need to keep.
+- Optional `NUDGEPAL_BACKGROUND=yes` in the service environment lets the
+  Telegram worker check active accounts every five minutes. Set this before
+  /approve-model and keep the same setting at startup. The approved
+  model may then receive context while you are away. It refreshes today's
+  rolling forecast if missing, changed or expired. This uses inference even
+  without a chat request. A failed refresh retries at a later check. No
+  forecasts, tool traces or model deliberations are pushed to Telegram.
+- Confirmed participant and environment availability can apply across
+  projects. Use identical comma-separated labels on items or projects and
+  on active preference records. All matching rules must fit. A day omitted
+  from a hard availability rule is unavailable. Include unrestricted days
+  explicitly. Keep observations for future reviews with /add F.
+
+Example for a shared rehearsal room:
+
+```text
+/add M Room hours | environment=studio | available_windows=weekdays 16:00-21:00, weekends 10:00-19:00
+/add T Rehearse duet | environment=studio | participants=duo | estimate_min=45
+/add F Short rehearsals are more useful before dinner
+/preview tomorrow
+```
+
+Existing custom Markdown fields survive edits. Unknown fields in new record
+commands are rejected. A model's suggested hours apply only to a forecast.
+Confirm lasting preferences and participant labels through conversation or
+write them explicitly in Markdown. Overdue high-priority work can override
+a model suggestion with a warning. Confirmed windows always apply.
+
 ## Upgrade from alpha.1
 
-Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.

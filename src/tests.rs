@@ -685,3 +685,135 @@ fn busy_excludes_now_and_calendar_remains_visible() {
             && plan.contains("overflow Brief")
     );
 }
+
+#[test]
+fn recover_all_six_before_discretionary_work() {
+    let (_, mut a) = sample();
+    go(&mut a, "/profile Typical wake time=09:00");
+    go(&mut a, "/profile Typical sleep time=12:00");
+    go(
+        &mut a,
+        "/add T Nice to have | priority=P3 | estimate_min=60",
+    );
+    let today = clock(&a).unwrap().date_naive();
+    for n in 0..6 {
+        let due = if n == 0 {
+            today.to_string()
+        } else {
+            "2001-01-01 08:30".into()
+        };
+        go(
+            &mut a,
+            &format!(
+                "/add T Recovery {n} | due={due} | priority=P{} | estimate_min=20",
+                n % 2
+            ),
+        );
+    }
+    let before = a.clone();
+    let p = go(&mut a, "/preview tomorrow");
+    assert_eq!(a, before);
+    assert_eq!(
+        p.lines().filter(|s| s.contains(" Recovery ")).count(),
+        6,
+        "{p}"
+    );
+    assert!(!p.contains("Outstanding"));
+    assert!(
+        !p.lines()
+            .any(|l| l.starts_with(|c: char| c.is_ascii_digit()) && l.contains("Nice to have"))
+    );
+}
+
+#[test]
+fn pressure_does_not_erase_prerequisites_or_confirmed_limits() {
+    let (_, mut a) = sample();
+    go(&mut a, "/add T Prep | priority=P3");
+    let first = rows(&a)[0].id.to_owned();
+    go(
+        &mut a,
+        &format!("/add T Deliver | due=2000-01-01 | priority=P1 | depends_on={first}"),
+    );
+    go(
+        &mut a,
+        "/add T Wait | due=2000-01-01 | priority=P0 | earliest_start=9900-02-02",
+    );
+    let p = go(&mut a, "/preview tomorrow");
+    assert!(
+        p.find(" Prep").unwrap() < p.find(" Deliver").unwrap(),
+        "{p}"
+    );
+    assert!(p.contains("Outstanding P0") && p.contains("future start"));
+}
+
+#[test]
+fn typed_edits_and_shared_rules() {
+    let (_, mut a) = sample();
+    go(
+        &mut a,
+        "/add M Shared workshop | environment=studio | available_windows=15:00-18:00",
+    );
+    go(
+        &mut a,
+        "/add M Group hours | participants=choir | available_windows=16:00-20:00",
+    );
+    go(
+        &mut a,
+        "/add T Rehearse | environment=Studio | participants=choir",
+    );
+    let id = rows(&a)
+        .into_iter()
+        .find(|r| r.title == "Rehearse")
+        .unwrap()
+        .id
+        .to_owned();
+    let old = a.clone();
+    assert!(command(&mut a, &format!("/edit {id} vailable_windows 10:00-12:00")).is_err());
+    assert_eq!(old, a);
+    let (name, arg) = agent::operation(
+        "edit",
+        &json!({"id":id,"field":"available_windows","value":"17:00-19:00"}),
+    )
+    .unwrap();
+    go(&mut a, &format!("/{name} {arg}"));
+    let p = go(&mut a, "/preview tomorrow");
+    assert!(p.contains("17:00-17:30"), "{p}");
+}
+
+#[test]
+fn outlook_is_rolling_and_read_only() {
+    let (_, mut a) = sample();
+    go(&mut a, "/add T Boundary | due=2031-02-13");
+    go(&mut a, "/add T Outside | due=2031-02-14");
+    let view = planning::outlook(&a, "2031-01-15".parse().unwrap()).unwrap();
+    assert!(view.contains("Boundary") && !view.contains("Outside"));
+}
+
+#[test]
+fn advice_is_transient_and_cannot_veto_recovery_or_override_hard_windows() {
+    let (_, mut a) = sample();
+    go(
+        &mut a,
+        "/add T Recover | priority=P1 | due=2021-02-01 | available_windows=11:00-12:00",
+    );
+    go(&mut a, "/add T Flexible | priority=P3 | estimate_min=30");
+    let before = a.clone();
+    let first = clock(&a).unwrap().date_naive().succ_opt().unwrap();
+    let ids = rows(&a);
+    let mut advice = planning::Advice::default();
+    let reply = json!({"focus":[ids[1].id,"invalid"],"adjust":[
+        {"id":ids[0].id,"hours":"15:00-17:00","from":first.succ_opt().unwrap().to_string()},
+        {"id":ids[1].id,"from":first.succ_opt().unwrap().to_string()},
+        {"id":"invalid","hours":"01:00-02:00"}
+    ]});
+    advice.apply(&a, first, &reply.to_string()).unwrap();
+    let p = schedule::guided(&mut a, "tomorrow 2", false, &advice).unwrap();
+    let (day1, day2) = p.split_once("\n\n# ").unwrap();
+    assert!(
+        day1.contains("11:00-11:30") && day1.contains("Check timing for urgent"),
+        "{p}"
+    );
+    assert!(!day1.contains("Flexible") && day2.contains("Flexible"));
+    assert_eq!(a, before);
+    assert!(advice.apply(&a, first, "not JSON").is_err());
+}

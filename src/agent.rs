@@ -115,7 +115,29 @@ impl Journal for VolatileJournal<'_> {
         Ok(())
     }
 }
-const ADD_FIELDS: &[&str] = &[
+pub const FIELDS: &[&str] = &[
+    "participants",
+    "environment",
+    "status",
+    "check",
+    "remaining_min",
+    "last_planned",
+    "last_done",
+    "deadline",
+    "min_duration",
+    "ideal_duration",
+    "friction",
+    "benefit",
+    "current_focus",
+    "review_cadence",
+    "focus_window",
+    "desired_outcome",
+    "blocked_by",
+    "flexibility",
+    "location",
+    "location_context",
+    "preferred_window",
+    "do_on",
     "priority",
     "estimate_min",
     "due",
@@ -146,20 +168,71 @@ const ADD_FIELDS: &[&str] = &[
     "earliest_start",
     "splittable",
 ];
+const TOOLS: [(&str, &str); 5] = [
+    (
+        "read",
+        "Read one view. find: keywords. preview: today, tomorrow, week or date [days]. now: minutes [energy] [context]. list: status. history: keyword. month: YYYY-MM. Other views need no argument.",
+    ),
+    (
+        "add",
+        "Create T task, C event, R routine, A activity, I inbox, PRJ project, G goal, S someday, F feedback or M preference. Omit unknowns. Use edit on returned ID for extra fields.",
+    ),
+    (
+        "edit",
+        "Set one field on an existing ID, or id=profile for a profile key. available_windows uses comma-separated ranges e.g. weekdays 17:00-21:00, weekends 00:00-24:00. Use remind for YYYY-MM-DD HH:MM. Use check for checklist progress.",
+    ),
+    (
+        "done",
+        "Complete an ID or dated occurrence, optionally with actual minutes.",
+    ),
+    (
+        "plan",
+        "Stage a schedule for today, tomorrow, week or YYYY-MM-DD [days]. Read preview before saving.",
+    ),
+];
+const ADD_FIELDS: &[&str] = &[
+    "priority",
+    "estimate_min",
+    "due",
+    "project",
+    "date",
+    "start",
+    "end",
+    "cadence",
+    "target_frequency",
+    "remind",
+];
 fn schema(name: &str) -> Value {
-    if name != "add" {
-        return json!({"type":"object","properties":{"argument":{"type":"string","maxLength":2000}},"required":["argument"],"additionalProperties":false});
+    let short = json!({"type":"string","maxLength":100});
+    let value = json!({"type":"string","maxLength":1000});
+    let object = |properties: Value, required: Value| json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
+    match name {
+        "read" => {
+            return object(
+                json!({"view":{"type":"string","enum":["find","list","history","preview","now","month","review","today","horizon","outlook"]},"argument":value}),
+                json!(["view"]),
+            );
+        }
+        "edit" => {
+            return object(
+                json!({"id":short,"field":short,"value":value}),
+                json!(["id", "field", "value"]),
+            );
+        }
+        "done" => {
+            return object(
+                json!({"id":short,"minutes":{"type":"integer","minimum":1,"maximum":525600}}),
+                json!(["id"]),
+            );
+        }
+        "plan" => return object(json!({"argument":short}), json!(["argument"])),
+        _ => (),
     }
     let mut props = json!({"kind":{"type":"string","enum":TYPES.map(|(k,_)|k)},"title":{"type":"string","maxLength":256}});
     for &field in ADD_FIELDS {
         props[field] = json!({"type":"string","maxLength":500})
     }
     props["project"]["description"] = json!("Existing PRJ- ID only. Omit for goals.");
-    props["session_type"] = json!({"type":"string","enum":["routine","focus"],"description":"R only. Use focus only when the session explicitly works on the linked project next action. Other routines retain their own activity."});
-    props["available_windows"]["description"] = json!(
-        "Hard availability for the whole item or project. Only user-confirmed hours, for example weekdays 17:00-20:00, weekends 10:00-18:00."
-    );
-    props["next_action_id"]["description"] = json!("Only for kind PRJ. Must be an existing T- ID.");
     props["estimate_min"] = json!({"type":"integer","minimum":1,"maximum":525600});
     props["priority"] = json!({"type":"string","enum":["P0","P1","P2","P3"]});
     json!({"type":"object","properties":props,"required":["kind","title"],"additionalProperties":false})
@@ -186,33 +259,75 @@ pub(crate) fn capture(args: &Value) -> Result<String> {
     }
     Ok(arg)
 }
+pub(crate) fn operation(name: &str, args: &Value) -> Result<(String, String)> {
+    let id = args["id"].as_str().unwrap_or("");
+    if matches!(name, "done" | "edit") && (id.is_empty() || id.chars().any(char::is_whitespace)) {
+        return fail("Expected one ID");
+    }
+    let arg = args["argument"].as_str().unwrap_or("");
+    let (cmd, value) = match name {
+        "read" => (
+            args["view"].as_str().ok_or("Missing view")?,
+            arg.to_string(),
+        ),
+        "add" => ("add", capture(args)?),
+        "edit" => {
+            let key = args["field"].as_str().ok_or("Missing field")?;
+            let v = args["value"].as_str().ok_or("Missing value")?;
+            if id == "profile" && !key.trim().is_empty() && !key.contains(['=', ':']) {
+                ("profile", format!("{key}={v}"))
+            } else if FIELDS.contains(&key) {
+                ("edit", format!("{id} {key} {v}"))
+            } else {
+                return fail(
+                    "Unknown field. Use available_windows for hard limits, preferred_windows for preferences, or notes for context.",
+                );
+            }
+        }
+        "done" => (
+            "done",
+            args["minutes"]
+                .as_u64()
+                .map_or_else(|| id.to_string(), |m| format!("{id} {m}")),
+        ),
+        "plan" => ("plan", arg.to_string()),
+        _ => return fail("Unknown tool"),
+    };
+    if value.contains(['\n', '\r']) {
+        return fail("One operation per line");
+    }
+    Ok((cmd.into(), value))
+}
 struct Tools<'a> {
+    path: &'a Path,
     a: &'a mut Files,
     actions: Vec<String>,
 }
 impl Executor for Tools<'_> {
     fn execute(&mut self, c: &ToolCall, _: &mut dyn FnMut(Value) -> Result<()>) -> Result<Value> {
         let args = c.params()?;
-        let captured;
-        let arg = if c.name == "add" {
-            captured = capture(&args)?;
-            captured.as_str()
-        } else {
-            args["argument"].as_str().ok_or("Missing argument")?
+        let (name, arg) = match operation(&c.name, &args) {
+            Ok(pair) => pair,
+            Err(e) => return Ok(json!({"error":e.to_string()})),
         };
-        let cmd = format!("/{} {}", c.name, arg);
+        let cmd = format!("/{name} {arg}");
         let before = self.a.clone();
-        match command(self.a, cmd.trim()) {
+        let result = if planning::is_request(&cmd) {
+            planning::serve(self.path, self.a, cmd.trim())
+        } else {
+            command(self.a, cmd.trim())
+        };
+        match result {
             Ok(msg) => {
                 if *self.a != before {
-                    self.actions.push(match c.name.as_str() {
+                    self.actions.push(match name.as_str() {
                         "add" => format!(
                             "{msg}{}",
                             arg.split_once('|')
                                 .map(|(_, fields)| format!(" | {}", fields.trim()))
                                 .unwrap_or_default()
                         ),
-                        "plan" => format!("Save schedule {}", arg),
+                        "plan" => format!("Save schedule {}\n{}", arg, msg),
                         "edit" => format!("Change {arg}"),
                         "profile" => format!("Profile {arg}"),
                         _ => msg.clone(),
@@ -270,22 +385,14 @@ pub fn ask(
     let delegate = env::var("NUDGEPAL_DELEGATE").as_deref() == Ok("yes");
     let mut client = Client::new(&cfg)?;
     let mut registry = Registry::default();
-    for (name, desc) in COMMANDS {
-        let description = if name == "add" {
-            "Stage one item. Use kind T for a task, G goal, PRJ project, C calendar, R routine, A activity, I inbox, S someday, M preference or F feedback. Use a plain title. Omit unknown fields. Use YYYY-MM-DD dates, HH:MM times and semicolons between checklist entries."
-        } else {
-            desc
-        };
+    for (name, description) in TOOLS {
         registry.register(ToolSpec {
             name: name.into(),
             description: description.into(),
             schema: schema(name),
             permission: Permission {
                 scope: Scope::Project,
-                writes: !matches!(
-                    name,
-                    "find" | "now" | "preview" | "list" | "review" | "month" | "today" | "history"
-                ),
+                writes: name != "read",
                 direct_network: false,
                 purpose: "Planner only. Explicit simple requests may be saved automatically".into(),
                 resources: vec![],
@@ -297,7 +404,7 @@ pub fn ask(
     let manifest = Manifest::new(
         "nudgepal",
         json!({"root":path.canonicalize()?}),
-        json!({"constraint_review":constraints::REVIEW,"overflow_title_review":delegate,"model":model,"url":url,"context":context_window,"policy":policy,"embeddings":env::var("NUDGEPAL_EMBED_MODEL").ok(),"remote":remote}),
+        json!({"planning":planning::POLICY,"background_forecast":planning::automatic(),"constraint_review":constraints::REVIEW,"overflow_title_review":delegate,"model":model,"url":url,"context":context_window,"policy":policy,"embeddings":env::var("NUDGEPAL_EMBED_MODEL").ok(),"remote":remote}),
         &registry,
     )?;
     let store = ApprovalStore::open(path, true)?.ok_or("Approval unavailable")?;
@@ -319,6 +426,12 @@ pub fn ask(
     };
     let budget = (context_window as usize).saturating_sub(6500) * 3 / 2;
     let budget = budget.saturating_sub(history.len() + input.len());
+    if planning::is_request(input) {
+        return Ok((
+            planning::reviewed(path, a, input, &mut client, &model, budget)?,
+            vec![],
+        ));
+    }
     let mut overflow = vec![];
     let mut overview = background(a, input, budget, &mut overflow)?;
     let incomplete = !overflow.is_empty();
@@ -328,13 +441,20 @@ pub fn ask(
                 .report();
         let data = json!({"context":overview,"already_applied_profile_rules_and_gaps":explicit});
         let result=client.json_chat(&json!({
-            "model":model,"stream":false,"max_tokens":2048,
+            "model":model,"stream":false,"max_tokens":4096,"response_format":{"type":"json_object"},
             "messages":[{"role":"system","content":constraints::REVIEW},{"role":"user","content":data.to_string()}]
         }))?;
         let content = result["choices"][0]["message"]["content"]
             .as_str()
             .ok_or("Missing constraint review")?;
         return constraints::interpret(a, content);
+    }
+    if let Some(forecast) = planning::context(
+        path,
+        a,
+        budget.saturating_sub(overview.len()).min(budget / 6),
+    ) {
+        overview += &forecast;
     }
     if delegate && incomplete && budget >= 16000 {
         // One isolated request shares the same approved client and HTTP attempt limit.
@@ -348,7 +468,11 @@ pub fn ask(
             _ => (),
         }
     }
-    let mut tools = Tools { a, actions: vec![] };
+    let mut tools = Tools {
+        path,
+        a,
+        actions: vec![],
+    };
     let mut executor = GuardedExecutor::new(&registry, &manifest, &approved, &mut tools, None)?;
 
     let rt = Runtime {

@@ -332,6 +332,17 @@ impl Bot {
                 thread::sleep(Duration::from_millis(500))
             }
         });
+        if planning::automatic() {
+            let forecasts = self.worker()?;
+            thread::spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_secs(300));
+                    if forecasts.refresh().is_err() {
+                        eprintln!("Forecast refresh interrupted")
+                    }
+                }
+            });
+        }
         let reminders = self.worker()?;
         thread::spawn(move || {
             loop {
@@ -406,6 +417,27 @@ impl Bot {
             tx.execute("INSERT INTO deliveries(uid,id,revision,body,status,expires) VALUES(-abs(random()),?,?,?,'ready',unixepoch()+?)",params![id,rev,body,ttl])?;
         }
         tx.commit()?;
+        Ok(())
+    }
+    fn refresh(&self) -> Result<()> {
+        let ids = self
+            .db
+            .prepare("SELECT id FROM accounts WHERE active=1")?
+            .query_map([], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in ids {
+            let Some((path, revision)) = self.account(id)? else {
+                continue;
+            };
+            let Ok(repo) = Repo::open(&path) else {
+                continue;
+            };
+            let Ok(mut data) = repo.read() else { continue };
+            drop(repo);
+            if self.account(id)? == Some((path.clone(), revision)) {
+                let _ = agent::ask(&path, &mut data, "/horizon", "", true);
+            }
+        }
         Ok(())
     }
     fn reminders(&self) -> Result<()> {

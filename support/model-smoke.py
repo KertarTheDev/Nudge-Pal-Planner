@@ -2,21 +2,33 @@
 import json, os, pty, re, select, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+stages = []
 class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["model"] == "fixture"
         if body.get("stream") is False:
-            assert "tools" not in body and "scheduling constraints" in body["messages"][0]["content"]
-            project = re.search(r"PRJ-[0-9]+-[0-9]+", body["messages"][1]["content"])[0]
-            choice = {"preferences":[{"id":project,"period":"evening"}],
-                      "question":"When is the studio open?"}
+            assert "tools" not in body
+            content = body["messages"][1]["content"]
+            if "scheduling constraints" in body["messages"][0]["content"]:
+                project = re.search(r"PRJ-[0-9]+-[0-9]+", content)[0]
+                choice = {"preferences":[{"id":project,"period":"evening"}],
+                          "question":"When is the studio open?"}
+            else:
+                data=json.loads(content)
+                assert "30-day outlook" in data["month"]
+                stages.append(data["stage"])
+                choice={"focus":[],"adjust":[]}
+                if data["stage"]=="review":
+                    assert data["draft"].count("# ")==7
+                    target=re.search(r"(T-[0-9]+-[0-9]+) +Fictional test",data["draft"])[1]
+                    choice["adjust"]=[{"id":target,"hours":"16:00-18:00"}]
             self.send_response(200)
             self.send_header("Content-Type","application/json")
             self.end_headers()
             self.wfile.write(json.dumps({"choices":[{"message":{"content":json.dumps(choice)}}]}).encode())
             return
-        assert body["tools"]
+        assert {t["function"]["name"] for t in body["tools"]} == {"read","add","edit","done","plan"}
         tool = body["messages"][-1]["role"] != "tool"
         request = body["messages"][1]["content"].split("Current request: ")[-1]
         if request == "offline" and not tool:
@@ -91,7 +103,15 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
     assert "Saved" in result.stdout and head() != old, result
     old = head()
     assert "preferred_windows: evening" in open(path+"/data/projects.md").read()
+    result = subprocess.run([sys.argv[1],"open",path],env=env,
+        input="/preview tomorrow\n/preview tomorrow\n/profile Morning=high\n/preview tomorrow\n/exit\n",
+        capture_output=True,text=True,timeout=20)
+    assert result.stdout.count("16:00-16:15")==3, result
+    assert stages == ["strategy","review"]*2, stages
+    assert not os.path.exists(path+"/schedule")
+    old=head()
     server.shutdown()
     server.server_close()
     assert "currently unavailable" in run("Server down").stderr
     assert "Buy suitcase" in run("/list").stdout and old == head()
+    assert "no model review" in run("/preview tomorrow").stdout and head()==old

@@ -18,3 +18,16 @@ Telegram carries final replies and enabled reminders. A model can mention unrela
 facts despite output checks. Keep sensitive data in a separate terminal-only workspace.
 History, queues and repositories are unencrypted on the host. Test with fictional data
 and keep backups. Do not rely on the alpha for safety-critical reminders.
+
+## Alpha.3 rolling forecasts
+
+- Recheck the two JSON requests on the LAN server, including long reasoning,
+  malformed results, many simultaneous deadlines and sustained Pi uptime.
+  API compatibility and quality of the model's suggestions vary.
+- Forecasts are memory-only and forecasts for different start dates can
+  differ. Compare stability across day boundaries and multi-account load.
+  Measure inference cost before enabling unattended refresh broadly.
+- The scheduler remains greedy. It can miss feasible rearrangements. The
+  outlook aggregates milestones and calendar load without simulating the
+  last 23 days. Shared rules need matching labels. Inferred suitability is
+  advisory and corrections become durable only after an explicit decision.

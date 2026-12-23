@@ -12,11 +12,22 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-Use [v1.0.0-alpha.2](https://github.com/KertarTheDev/Nudge-Pal-Planner/releases/tag/v1.0.0-alpha.2)
-or newer for this guide. Older ZIP releases use Kilo. Alpha.2 fixes legacy timezone
-parsing and scheduling of independent routines in projects. After upgrading,
-repeat /approve-model in each workspace. See the
-[upgrade and scheduling guide](package/README.md#upgrade-from-alpha1).
+This guide covers **1.0.0-alpha.3**. Older ZIP releases use Kilo.
+When upgrading an existing Linux installation, repeat /approve-model for each
+workspace after selecting your model and background settings. See the
+[upgrade guide](package/README.md#upgrade-from-alpha1).
+
+## Planning a realistic week
+
+Start with `/preview tomorrow`. Overdue P0/P1 work and its prerequisites
+get priority over optional activities. The planner keeps original deadlines
+visible and reports remaining urgent work when it cannot fit. Use `/horizon`
+for the next seven days or `/outlook` for a 30-day overview. Neither saves a plan.
+
+An approved model considers goals, people, environment and workload, then
+reviews a draft week in a separate call. Rust checks time windows and locks.
+A local fallback is labelled when no review is available. Enable optional
+[background updates](package/README.md#rolling-forecasts) for the Telegram bot.
 
 ## Choose a setup
 
@@ -67,7 +78,7 @@ that did not fit. It has no tools or authority to save changes. Start with
 `NUDGEPAL_DELEGATE=no` on the Pi. In a [paired test](docs/local-model-evaluation.md#context-and-availability-follow-up-2026-12-23)
 both modes found the duplicate and the extra request took longer.
 
-If the model server goes offline, chat reports the outage. Local commands such as
+If the model server goes offline, chat reports the outage. Commands such as
 /inbox, /now, /today, /preview and /review keep working. Reminders continue while
 the bot has Telegram access. The next chat request tries the model again.
 

@@ -9,6 +9,7 @@ use std::{
 mod agent;
 mod constraints;
 mod domain;
+mod planning;
 mod schedule;
 mod store;
 mod telegram;
@@ -63,7 +64,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
     let date = || clock(a).map(|now| now.date_naive());
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
-            + "\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
+            + "\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
         "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
         "/add" => add(a, arg, date()?),
         "/inbox" => add(a, &format!("I {arg}"), date()?),
@@ -221,7 +222,10 @@ impl Session {
 
         let remote = !receipt.is_empty();
         let mut repo = Some(repo);
-        let (reply, actions) = if input.starts_with('/')
+        let (reply, actions) = if planning::is_request(input) {
+            drop(repo.take());
+            (planning::serve(path, &mut a, input)?, vec![])
+        } else if input.starts_with('/')
             && input != "/constraints review"
             && (input != "/approve-model" || remote)
         {

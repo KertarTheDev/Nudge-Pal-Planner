@@ -1,5 +1,6 @@
 use super::*;
 use chrono::{Datelike, Duration, Timelike};
+use planning::Advice;
 fn minute(s: &str) -> Option<usize> {
     let (h, m) = s.split_once(':')?;
     let (h, m) = (h.parse::<usize>().ok()?, m.parse::<usize>().ok()?);
@@ -83,6 +84,9 @@ fn eligible<'a>(all: &[Row<'a>], r: Row<'a>) -> bool {
         }))
 }
 pub fn recommend(a: &Files, arg: &str) -> Result<String> {
+    recommend_with(a, arg, &Advice::default())
+}
+pub fn recommend_with(a: &Files, arg: &str, advice: &Advice) -> Result<String> {
     let mut args = arg.split_whitespace();
     let mut mins = args.next().unwrap_or("30").parse::<usize>()?;
     let energy = args.next().unwrap_or("");
@@ -129,6 +133,15 @@ pub fn recommend(a: &Files, arg: &str) -> Result<String> {
             eligible(&all, *r)
                 && matches!(r.id.split('-').next(), Some("T" | "A"))
                 && estimate(*r, &learned) <= mins
+                && !r
+                    .f("work_date")
+                    .parse::<NaiveDate>()
+                    .is_ok_and(|d| d > today)
+                && (urgent(*r, today)
+                    || advice
+                        .windows(*r, today)
+                        .iter()
+                        .all(|ranges| fits(ranges, start, estimate(*r, &learned))))
                 && availability(&all, *r, today)
                     .iter()
                     .all(|ranges| fits(ranges, start, estimate(*r, &learned)))
@@ -142,7 +155,7 @@ pub fn recommend(a: &Files, arg: &str) -> Result<String> {
                     || matches!(r.f("context"), "" | "any")
                     || r.f("context") == context)
         })
-        .min_by_key(|r| rank(*r))
+        .min_by_key(|r| (tier(*r, today), advice.order(*r), rank(*r)))
     else {
         return Ok("Take a break. No ready item fits.".into());
     };
@@ -160,7 +173,27 @@ pub fn recommend(a: &Files, arg: &str) -> Result<String> {
         }
     ))
 }
+fn due(r: Row) -> Option<NaiveDate> {
+    r.f("due").split_whitespace().next()?.parse().ok()
+}
+fn urgent(r: Row, d: NaiveDate) -> bool {
+    r.f("priority") == "P0" || due(r).is_some_and(|at| at <= d)
+}
+fn tier(r: Row, d: NaiveDate) -> u8 {
+    match (r.f("priority"), due(r).is_some_and(|at| at <= d)) {
+        ("P0", true) => 0,
+        ("P1", true) => 1,
+        ("P0", _) => 2,
+        (_, true) => 3,
+        ("P1", _) => 4,
+        ("P3", _) => 6,
+        _ => 5,
+    }
+}
 pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
+    guided(a, arg, save, &Advice::default())
+}
+pub fn span(a: &Files, arg: &str) -> Result<(NaiveDate, i64)> {
     let now = clock(a)?;
     let today = now.date_naive();
     let mut args = arg.split_whitespace();
@@ -180,6 +213,12 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
     if !(1900..=9900).contains(&first.year()) {
         return fail("Date outside supported range");
     }
+    Ok((first, days))
+}
+pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<String> {
+    let (first, days) = span(a, arg)?;
+    let now = clock(a)?;
+    let today = now.date_naive();
     let learned = medians(a);
     let mut all = rows(a);
     all.sort_by_key(|r| rank(*r));
@@ -188,6 +227,8 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
     let mut skipped = std::collections::HashMap::new();
     let mut ordered = Vec::new();
     // Propagate deadline pressure to prerequisites before selecting other work.
+    let mut priority: std::collections::HashMap<_, _> =
+        all.iter().map(|r| (r.id, tier(*r, first))).collect();
     let mut bounds = std::collections::HashMap::new();
     for r in &all {
         if let Some(day) = r
@@ -211,6 +252,15 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
     for _ in 0..all.len() {
         let mut advanced = false;
         for r in all.iter().filter(|r| r.active()) {
+            let level = priority[r.id];
+            for dep in r.f("depends_on").split(',').map(str::trim) {
+                if let Some(previous) = priority.get_mut(dep)
+                    && *previous > level
+                {
+                    *previous = level;
+                    advanced = true;
+                }
+            }
             if let Some(end) = bounds.get(r.id).copied() {
                 let start = end - Duration::minutes(estimate(*r, &learned).min(525600) as i64 + 10);
                 for dep in r
@@ -232,11 +282,12 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
     }
     all.sort_by_key(|r| {
         (
-            r.f("priority") != "P0",
+            priority[r.id],
             bounds
                 .get(r.id)
                 .copied()
                 .unwrap_or(chrono::NaiveDateTime::MAX),
+            advice.order(*r),
             rank(*r),
         )
     });
@@ -401,7 +452,13 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
         let capacity = free.iter().filter(|v| **v).count();
         let buffer = (capacity * percent).div_ceil(100);
         let mut budget = capacity - buffer;
-        if days >= 7 && !caught && budget >= 120 {
+        if days >= 7
+            && !caught
+            && budget >= 120
+            && !all.iter().any(|r| {
+                r.active() && priority[r.id] <= 2 && remaining.get(r.id).is_some_and(|n| *n > 0)
+            })
+        {
             budget -= 60;
             caught = true;
             risks.push("60 min reserved for catch-up".into())
@@ -494,8 +551,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                     risks.push(format!("Catch-up for missed {}", r.title));
                 }
             }
-            if r.f("work_date").parse::<NaiveDate>().is_ok_and(|x| x > d) && r.f("priority") != "P0"
-            {
+            if r.f("work_date").parse::<NaiveDate>().is_ok_and(|x| x > d) {
                 continue;
             }
             if r.f("skip_policy").contains("previous 2 days")
@@ -523,7 +579,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                     continue;
                 };
                 task = *t
-            } else if !repeated && project_actions.contains(r.id) {
+            } else if !repeated && project_actions.contains(r.id) && priority[r.id] > 2 {
                 continue;
             }
             let left = remaining.entry(task.id).or_insert(estimate(task, &learned));
@@ -561,10 +617,19 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                 continue;
             }
             if task
-                .f("earliest_start")
+                .f("work_date")
                 .parse::<NaiveDate>()
-                .is_ok_and(|x| d < x)
+                .is_ok_and(|v| v > d)
+                || task
+                    .f("earliest_start")
+                    .parse::<NaiveDate>()
+                    .is_ok_and(|x| d < x)
             {
+                continue;
+            }
+            let protected = priority[task.id] <= 2 || urgent(task, d);
+            if !protected && (advice.later(task, d) || advice.later(r, d)) {
+                risks.push(format!("Deferred {} for a later day", task.id));
                 continue;
             }
             let mut requested = (*left).min(if repeated {
@@ -575,6 +640,10 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             let mut required = availability(&all, r, d);
             if task.id != r.id {
                 required.extend(availability(&all, task, d));
+            }
+            let mut suggested = advice.windows(task, d);
+            if task.id != r.id {
+                suggested.extend(advice.windows(r, d))
             }
             let preferred = if !r.f("preferred_windows").is_empty() {
                 r.f("preferred_windows")
@@ -594,6 +663,17 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                 risks.push(format!("Check preferred time for {}", r.id));
             }
             let need = constraints::energy(task.f("energy"));
+            let late = bounds.get(task.id).is_some_and(|at| {
+                *at <= d.and_hms_opt(0, 0, 0).unwrap() + Duration::minutes(start as i64)
+            });
+            if late {
+                let label = if due(task).is_some_and(|day| day <= d) {
+                    "Overdue"
+                } else {
+                    "Prerequisite late"
+                };
+                risks.push(format!("{label} {} {}", task.f("priority"), task.id));
+            }
             while requested > 0 {
                 let max_block = field(rules, "Maximum focused block")
                     .split_whitespace()
@@ -604,10 +684,8 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                 let mut n = requested.min(max_block);
                 let deadline = bounds.get(task.id);
                 let limit = match deadline {
-                    Some(at) if at.date() == d => at.hour() as usize * 60 + at.minute() as usize,
-                    Some(at) if at.date() < d => {
-                        risks.push(format!("Overdue {} {}", task.f("priority"), task.title));
-                        break;
+                    Some(at) if !late && at.date() == d => {
+                        at.hour() as usize * 60 + at.minute() as usize
                     }
                     _ => 1440,
                 };
@@ -621,6 +699,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                     })
                     .and_then(|l| l.get(..5))
                     .and_then(minute);
+                let suitable = |s, n| suggested.iter().all(|ranges| fits(ranges, s, n));
                 let slot_for = |n: usize| {
                     free[..limit]
                         .windows(n)
@@ -628,6 +707,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                         .skip(earliest)
                         .filter(|(i, w)| {
                             w.iter().all(|b| *b)
+                                && (protected || suitable(*i, n))
                                 && required.iter().all(|ranges| fits(ranges, *i, n))
                         })
                         .min_by_key(|(i, _)| {
@@ -646,7 +726,12 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                             };
                             let outside = !windows.is_empty()
                                 && !windows.iter().any(|(s, e)| i >= s && *i + n <= *e);
-                            (outside, mismatch, previous.map_or(*i, |v| v.abs_diff(*i)))
+                            (
+                                !suitable(*i, n),
+                                outside,
+                                mismatch,
+                                previous.map_or(*i, |v| v.abs_diff(*i)),
+                            )
                         })
                         .map(|(i, _)| i)
                 };
@@ -664,6 +749,9 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                 let s = slot.unwrap();
                 if !windows.is_empty() && !fits(&windows, s, n) {
                     risks.push(format!("Outside preferred time for {}", r.id));
+                }
+                if !suitable(s, n) {
+                    risks.push(format!("Check timing for urgent {}", task.id));
                 }
                 let e = s + n;
                 free[s.saturating_sub(transition)..(e + transition).min(1440)].fill(false);
@@ -687,6 +775,37 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                     *count += 1;
                     planned.insert(r.id.to_owned(), d.to_string());
                 }
+            }
+        }
+        for task in all.iter().filter(|t| {
+            t.id.starts_with("T-")
+                && matches!(t.f("priority"), "P0" | "P1")
+                && due(**t).is_some_and(|day| day <= d)
+                && matches!(t.f("status"), "" | "active" | "blocked")
+        }) {
+            if let Some(&left) = remaining.get(task.id)
+                && left > 0
+            {
+                let reason = if !task.active() {
+                    "blocked"
+                } else if ["earliest_start", "work_date"]
+                    .iter()
+                    .any(|k| task.f(k).parse::<NaiveDate>().is_ok_and(|x| x > d))
+                {
+                    "future start"
+                } else if !task.f("depends_on").is_empty()
+                    && risks.iter().any(|s| s == &format!("Blocked {}", task.id))
+                {
+                    "dependency"
+                } else {
+                    "no feasible slot"
+                };
+                risks.push(format!(
+                    "Outstanding {} {} {} ({left} min, {reason})",
+                    task.f("priority"),
+                    task.id,
+                    task.title
+                ));
             }
         }
         blocks.extend(retained);
@@ -713,10 +832,11 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
         if used + buffer > capacity {
             return fail("Insufficient capacity");
         }
-        if risks
-            .iter()
-            .any(|s| s.contains("P0 overflow") || s.contains("Fixed conflict"))
-        {
+        if risks.iter().any(|s| {
+            s.contains("P0 overflow")
+                || s.starts_with("Outstanding P0")
+                || s.contains("Fixed conflict")
+        }) {
             risks.insert(0, "OVERLOADED".into())
         }
         if i == days - 1 && days >= 7 && !caught {
@@ -784,7 +904,7 @@ fn exception(r: Row, d: NaiveDate) -> Option<bool> {
     None
 }
 
-fn events(r: Row, d: NaiveDate) -> Result<Vec<(usize, usize)>> {
+pub(crate) fn events(r: Row, d: NaiveDate) -> Result<Vec<(usize, usize)>> {
     let mut ranges = vec![];
     let today = occurs(r, d);
     let yesterday = occurs(r, d.pred_opt().ok_or("Date outside supported range")?);
@@ -825,8 +945,23 @@ fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Window>> {
     } else {
         all.iter().find(|p| p.id == project).copied()
     };
+    let shared = all.iter().copied().filter(|rule| {
+        rule.active()
+            && rule.id.starts_with("M-")
+            && ["participants", "environment"].iter().any(|k| {
+                rule.f(k).split(',').map(str::trim).any(|label| {
+                    !label.is_empty()
+                        && std::iter::once(item).chain(parent).any(|r| {
+                            r.f(k)
+                                .split(',')
+                                .any(|v| v.trim().eq_ignore_ascii_case(label))
+                        })
+                })
+            })
+    });
     std::iter::once(item)
         .chain(parent)
+        .chain(shared)
         .filter_map(|r| {
             let text = r.f("available_windows");
             if text.is_empty() {

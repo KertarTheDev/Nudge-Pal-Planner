@@ -139,6 +139,11 @@ pub fn matches_for(a: &Files, q: &str) -> Result<Vec<String>> {
     Ok(items)
 }
 fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result<()> {
+    if !agent::FIELDS.contains(&key) {
+        return fail(
+            "Unknown field. Use available_windows for hard limits or preferred_windows for preferences. Existing Markdown is preserved.",
+        );
+    }
     let target = value.trim();
     if !target.is_empty() {
         let day = |d: &str| d.trim().parse::<NaiveDate>().is_ok();

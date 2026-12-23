@@ -63,3 +63,28 @@ model call without tools. It can ask one question and suggest an existing
 profile daypart for an active project. Validate the response and stage soft
 preferences for confirmation. Never let this review create a hard window.
 Ordinary conversational updates still use guarded tools and confirmation.
+
+## Rolling planning
+
+Treat expired deadlines as recovery work. Protect overdue P0/P1 items and
+prerequisites before discretionary work, preserve original deadlines and
+explain outstanding items. Fixed commitments, locks and confirmed windows
+remain binding. A decision about one day never silently saves other days.
+
+With approval, use separate read-only RustE calls for strategic judgment and
+review of the draft week against the profile, inventory, prior feedback and
+30-day workload. Validate advice as transient choices over known IDs.
+Rust computes times and rechecks feasibility. Confirm durable participant and
+environment rules separately. Background forecasts are disposable per-account
+data, never decisions. Keep offline planning available with explicit provenance.
+
+Keep the model API limited to read, add, edit, done and plan. Preserve the
+terminal command surface separately. Reuse the record validator for edits and
+additions. Never accept an unrecognized field as evidence of a scheduling rule.
+Use matching participants and environment labels on M rules and items or their
+project. Apply each matching availability rule as an additional intersection.
+
+Cache the reviewed week in memory by canonical workspace, input revision and
+start date for up to one hour. Check the current approval before using it.
+Opt-in Telegram background refresh is part of the approval manifest. Poll
+every five minutes independently of reminders. Do not save a background draft.
