@@ -24,3 +24,6 @@ host procedures. See [roadmap](roadmap.md) for implementation gaps.
   state outside repositories. Require local administrative approval for access.
 - Ship the compiled binary, quick start, fictional examples, licenses and service example.
   Root instructions, development state and private workspaces never ship.
+
+Release binaries target x86_64 and aarch64 Linux. On a 64-bit Pi the model runs
+on a separate approved server. Local commands and reminders must survive model outages.

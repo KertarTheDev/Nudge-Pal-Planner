@@ -8,7 +8,9 @@ export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build --remap-path-p
 cargo build --release --locked
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-name=nudgepal-planner-v$version-linux-x86_64
+arch=$(uname -m)
+case "$arch" in x86_64|aarch64) ;; *) echo "Use 64-bit ARM or x86 Linux"; exit 1 ;; esac
+name=nudgepal-planner-v$version-linux-$arch
 dest="$stage/$name"
 mkdir -p "$dest/examples" dist
 cp target/release/nudgepal package/README.md LICENSE RUSTE-LICENSE support/nudgepal.service "$dest/"

@@ -9,22 +9,38 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    container: rust:bookworm
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y ripgrep
-      - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
+      - run: apt-get update && apt-get install -y ripgrep python3 && rustup component add clippy rustfmt
       - run: bash support/sdk.sh
       - run: bash support/verify-source.sh
       - run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="$GITHUB_REF_NAME"; fi
           bash support/build-release.sh
+          mkdir extracted
+          tar -C extracted -xzf dist/*.tar.gz
+          python3 support/model-smoke.py extracted/*/nudgepal
+          objdump -T extracted/*/nudgepal | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
       - uses: actions/upload-artifact@v4
         with:
-          name: linux
-          path: dist/
+          name: linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
   draft:
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v')
@@ -34,8 +50,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: linux
+          pattern: linux-*
+          merge-multiple: true
           path: dist
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes
+      - run: |
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --prerelease --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

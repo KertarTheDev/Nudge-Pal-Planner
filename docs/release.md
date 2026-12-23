@@ -1,6 +1,6 @@
 # Linux release qualification
 
-Use a clean Linux x86-64 checkout with Git, stable Rust, Clippy, rustfmt, a C compiler,
+Use a clean Linux x86-64 or ARM64 checkout with Git, stable Rust, Clippy, rustfmt, a C compiler,
 curl, tar, Python 3, rg and sha256sum. Run these commands in order.
 
 ```sh
@@ -23,3 +23,7 @@ Do not publish a stable release while docs/roadmap.md qualification gaps remain.
 
 The local Linux alpha build referenced GLIBC_2.39 as its highest glibc symbol version.
 Check the actual CI artifact independently before announcing distribution support.
+
+The workflow builds natively on two architectures inside Debian Bookworm, runs
+the extracted model fixture and prints the glibc requirement for each executable.
+Tag builds combine the archives and their checksum list into one draft prerelease.
