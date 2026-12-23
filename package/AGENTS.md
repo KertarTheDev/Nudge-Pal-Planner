@@ -33,3 +33,11 @@ use an M record with participants or environment and available_windows.
 Use the same comma-separated labels on relevant items or projects. Confirm
 scope and hours, including unrestricted days. Never turn a guess into a
 permanent rule. Use F records for confirmed corrections to future planning.
+
+Use the current rolling allocation for every decision. The day, hour, now and
+outlook are views of one plan. Do not suggest enabling forecasting. Distinguish
+a temporary change from a permanent habit. For an explicit interruption use
+edit with id profile, field Adjustment and value "busy MINUTES", "low MINUTES",
+"defer MINUTES ID" or "clear". If timing is unknown ask one short question.
+For a known future commitment use add C. Check the revised plan before reporting
+a replacement. Never mark displaced work completed. Report endangered deadlines.

@@ -817,3 +817,184 @@ fn advice_is_transient_and_cannot_veto_recovery_or_override_hard_windows() {
     assert_eq!(a, before);
     assert!(advice.apply(&a, first, "not JSON").is_err());
 }
+
+fn live_sample() -> (tempfile::TempDir, Files) {
+    let (path, mut a) = sample();
+    // Pick a local morning independent of the CI host's time.
+    use chrono::Timelike;
+    let hour = chrono::Utc::now().hour() as i32;
+    let offset = (10 - hour + 12).rem_euclid(24) - 12;
+    go(&mut a, &format!("/profile Timezone=GMT{offset:+}"));
+    go(&mut a, "/profile Typical wake time=08:00");
+    go(&mut a, "/profile Typical sleep time=20:00");
+    (path, a)
+}
+
+#[test]
+fn rolling_short_views_read_the_same_allocation_and_reflow() {
+    let (_, mut a) = live_sample();
+    let d = clock(&a).unwrap().date_naive();
+    go(
+        &mut a,
+        &format!("/add T Review exhibit | estimate_min=45 | priority=P1 | energy=high | due={d}"),
+    );
+    go(
+        &mut a,
+        "/add T Tidy desk | estimate_min=15 | priority=P3 | energy=low",
+    );
+    let original = a.clone();
+    let advice = planning::Advice::default();
+    let t = rolling::Timeline::build(&a, &advice).unwrap();
+    for cmd in [
+        "/now 5",
+        "/hour",
+        "/today",
+        "/preview today",
+        "/horizon",
+        "/outlook",
+    ] {
+        let view = t.view(&mut a, cmd, &advice).unwrap();
+        assert!(view.contains("Review exhibit"), "{cmd}: {view}");
+    }
+    assert_eq!(t.week().matches("Review exhibit").count(), 1);
+    assert!(
+        t.view(&mut a, "/now 30 low", &advice)
+            .unwrap()
+            .contains("Tidy desk")
+    );
+    assert_eq!(a, original);
+    go(&mut a, "/adjust low 60");
+    let t = rolling::Timeline::build(&a, &advice).unwrap();
+    assert!(
+        t.view(&mut a, "/now 5", &advice)
+            .unwrap()
+            .contains("Tidy desk")
+    );
+    assert!(t.days[0].contains("Review exhibit"));
+    go(&mut a, "/adjust busy 720");
+    let t = rolling::Timeline::build(&a, &advice).unwrap();
+    assert!(
+        !t.days[0]
+            .lines()
+            .any(|s| s.contains(" T-") && s.starts_with(|c: char| c.is_ascii_digit()))
+    );
+    assert!(t.days[1].contains("Review exhibit"));
+    assert!(t.summary.contains("Deadline missed"));
+    assert!(
+        t.view(&mut a, "/now 5", &advice)
+            .unwrap()
+            .contains("Unavailable")
+    );
+    assert_eq!(a["data/tasks.md"], original["data/tasks.md"]);
+    go(&mut a, "/adjust clear");
+    assert!(rolling::Timeline::build(&a, &advice).unwrap().days[0].contains("Review exhibit"));
+}
+
+#[test]
+fn thirty_days_protect_locks_and_surface_impossible_work() {
+    let (_, mut a) = live_sample();
+    let day = clock(&a).unwrap().date_naive() + chrono::Duration::days(16);
+    go(
+        &mut a,
+        &format!("/add T Loan return | priority=P1 | due={day} | estimate_min=30"),
+    );
+    let id = rows(&a)[0].id.to_owned();
+    a.insert(
+        format!("schedule/{day}.md"),
+        format!("[locked] 15:00-15:30 {id} Loan return"),
+    );
+    go(
+        &mut a,
+        &format!("/add T Unavailable | available_windows=01:00-02:00 | priority=P1 | due={day}"),
+    );
+    let advice = planning::Advice::default();
+    let plan = rolling::Timeline::build(&a, &advice).unwrap();
+    assert_eq!(plan.days.join("\n").matches("Loan return").count(), 1);
+    assert!(plan.days[16].contains("[locked]"));
+    assert!(plan.summary.contains("Unplaced P1"));
+    let preview = plan.view(&mut a, "/preview tomorrow", &advice).unwrap();
+    assert_eq!(
+        preview,
+        plan.view(&mut a, "/plan tomorrow", &advice).unwrap()
+    );
+    assert_eq!(a.keys().filter(|k| k.starts_with("schedule/")).count(), 2);
+}
+
+#[test]
+fn rotate_equal_optional_routines_and_space_targets() {
+    let (_, mut a) = live_sample();
+    go(&mut a, "/profile Typical wake time=09:00");
+    go(&mut a, "/profile Typical sleep time=10:00");
+    for name in ["Sketch", "Stretch", "Crochet"] {
+        go(
+            &mut a,
+            &format!("/add R {name} | cadence=daily | estimate_min=40 | priority=P3"),
+        );
+    }
+    let plan = rolling::Timeline::build(&a, &planning::Advice::default()).unwrap();
+    for title in ["Sketch", "Stretch", "Crochet"] {
+        let count = plan
+            .days
+            .iter()
+            .flat_map(|d| d.lines())
+            .filter(|s| s.starts_with("09:00-") && s.contains(title))
+            .count();
+        assert!((9..=10).contains(&count), "{title} served {count} times");
+    }
+}
+
+#[test]
+fn rolling_session_adjusts_with_one_commit_and_undo() {
+    let (temp, a) = live_sample();
+    let path = temp.path();
+    let repo = Repo::open(path).unwrap();
+    repo.save(&repo.read().unwrap(), &a, "Fixture").unwrap();
+    drop(repo);
+    let mut session = Session::default();
+    let mut run = |s: &str| session.run(path, s, "").unwrap();
+    run("/add T Print tickets | priority=P0 | estimate_min=30");
+    let first = run("/now 5");
+    assert!(first.contains("Print tickets"));
+    let repo = Repo::open(path).unwrap();
+    let initial = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    drop(repo);
+    let changed = run("/adjust busy 720");
+    assert!(changed.contains("moved to"), "{changed}");
+    assert!(run("/preview tomorrow").contains("Print tickets"));
+    assert!(run("/hour").contains("Unavailable"));
+    let repo = Repo::open(path).unwrap();
+    assert_eq!(initial, repo.git(&["rev-parse", "HEAD^"]).unwrap());
+    drop(repo);
+    run("/undo");
+    run("/confirm");
+    assert!(run("/now 5").contains("Print tickets"));
+}
+
+#[test]
+fn rolling_spaces_weekly_practice_and_reports_incomplete_estimates() {
+    let (_, mut a) = live_sample();
+    go(
+        &mut a,
+        "/add R Workshop | priority=P1 | estimate_min=30 | target_frequency=2/week",
+    );
+    go(
+        &mut a,
+        "/add T Large assignment | priority=P1 | estimate_min=40000",
+    );
+    let t = rolling::Timeline::build(&a, &planning::Advice::default()).unwrap();
+    let dates: Vec<_> = t
+        .days
+        .iter()
+        .enumerate()
+        .filter(|(_, text)| {
+            text.lines()
+                .any(|line| line.contains(" R-") && line.contains("Workshop"))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert!(
+        dates.len() >= 7 && dates.windows(2).all(|v| v[1] - v[0] >= 3),
+        "{dates:?}"
+    );
+    assert!(t.summary.contains("Partial: Large assignment"));
+}

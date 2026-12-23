@@ -12,22 +12,26 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-This guide covers **1.0.0-alpha.3**. Older ZIP releases use Kilo.
+This guide covers **1.0.0-alpha.4**. Older ZIP releases use Kilo.
 When upgrading an existing Linux installation, repeat /approve-model for each
 workspace after selecting your model and background settings. See the
 [upgrade guide](package/README.md#upgrade-from-alpha1).
 
 ## Planning a realistic week
 
-Start with `/preview tomorrow`. Overdue P0/P1 work and its prerequisites
-get priority over optional activities. The planner keeps original deadlines
-visible and reports remaining urgent work when it cannot fit. Use `/horizon`
-for the next seven days or `/outlook` for a 30-day overview. Neither saves a plan.
+Planning is automatic. Ask for `/now 5`, `/hour` or `/today`. Each shows a
+different part of the same rolling plan. The planner allocates work across
+30 days, checks deadlines and prerequisites, and rotates flexible activities.
+Use `/horizon` for seven days of detail or `/outlook` for monthly load and risks.
 
-An approved model considers goals, people, environment and workload, then
-reviews a draft week in a separate call. Rust checks time windows and locks.
-A local fallback is labelled when no review is available. Enable optional
-[background updates](package/README.md#rolling-forecasts) for the Telegram bot.
+If something comes up, say how long it will take or enter `/adjust busy 60`.
+For a low-energy hour use `/adjust low 60`. The planner moves flexible work,
+keeps confirmed commitments and reports conflicts. Undo is available.
+
+The Telegram service keeps the plan current even when nobody is chatting.
+After local approval, the model can receive context in the background. See
+[rolling plans and privacy settings](package/README.md#rolling-forecasts).
+The local scheduler continues when the model is unavailable.
 
 ## Choose a setup
 

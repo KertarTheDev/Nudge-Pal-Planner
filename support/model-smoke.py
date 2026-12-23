@@ -1,5 +1,5 @@
 """Exercise a disposable approval, RustE streaming and a staged write."""
-import json, os, pty, re, select, subprocess, sys, tempfile, threading
+import datetime, json, os, pty, re, select, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 stages = []
@@ -92,6 +92,8 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
     old = head()
     assert "Possible duplicate" in run("Add task Purchase luggage").stdout
     assert old == head()
+    tomorrow = datetime.datetime.now(datetime.timezone.utc).date()+datetime.timedelta(days=1)
+    assert run("/edit "+re.search(r"T-[0-9]+-[0-9]+",saved)[0]+" work_date "+str(tomorrow)).returncode==0
     assert run("/profile Evening=Studio first").returncode == 0
     assert run("/add PRJ Studio").returncode == 0
     old = head()
@@ -104,7 +106,7 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
     old = head()
     assert "preferred_windows: evening" in open(path+"/data/projects.md").read()
     result = subprocess.run([sys.argv[1],"open",path],env=env,
-        input="/preview tomorrow\n/preview tomorrow\n/profile Morning=high\n/preview tomorrow\n/exit\n",
+        input="/today\n/hour\n/now 5\n/horizon\n/preview tomorrow\n/profile Morning=high\n/preview tomorrow\n/exit\n",
         capture_output=True,text=True,timeout=20)
     assert result.stdout.count("16:00-16:15")==3, result
     assert stages == ["strategy","review"]*2, stages

@@ -209,7 +209,7 @@ fn schema(name: &str) -> Value {
     match name {
         "read" => {
             return object(
-                json!({"view":{"type":"string","enum":["find","list","history","preview","now","month","review","today","horizon","outlook"]},"argument":value}),
+                json!({"view":{"type":"string","enum":["find","list","history","preview","now","month","review","today","hour","horizon","outlook"]},"argument":value}),
                 json!(["view"]),
             );
         }

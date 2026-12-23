@@ -10,6 +10,7 @@ mod agent;
 mod constraints;
 mod domain;
 mod planning;
+mod rolling;
 mod schedule;
 mod store;
 mod telegram;
@@ -52,7 +53,7 @@ const COMMANDS: [(&str, &str); 15] = [
         "Strategic overview for YYYY-MM without exact times",
     ),
     ("review", "Review blockers and goals"),
-    ("today", "Show saved schedule"),
+    ("today", "Show today in the live plan"),
     ("snooze", "ID minutes. Set a reminder from now."),
     ("inbox", "Capture rough text"),
 ];
@@ -64,7 +65,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
     let date = || clock(a).map(|now| now.date_naive());
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
-            + "\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
+            + "\n/hour (next hour) /adjust busy|low MINUTES, defer MINUTES ID or clear\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
         "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
         "/add" => add(a, arg, date()?),
         "/inbox" => add(a, &format!("I {arg}"), date()?),
@@ -83,8 +84,12 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
             a.get("data/profile.md").map_or("", String::as_str),
         )
         .report()),
+        "/adjust" => rolling::adjust(a, arg),
         "/profile" => {
             let (k, v) = arg.split_once('=').ok_or("Expected key=value")?;
+            if k.eq_ignore_ascii_case("Adjustment") {
+                return rolling::adjust(a, v);
+            }
             if k.eq_ignore_ascii_case("busy")
                 && !v.trim().is_empty()
                 && !v
@@ -203,6 +208,21 @@ impl Session {
                 return Ok("Reverted".into());
             }
             repo.save(&old, &new, &msg)?;
+            if field(
+                new.get("data/profile.md").map_or("", String::as_str),
+                "Temporary adjustments",
+            ) != field(
+                old.get("data/profile.md").map_or("", String::as_str),
+                "Temporary adjustments",
+            ) {
+                drop(repo);
+                self.history.push_str("\nTemporary change saved.");
+                return Ok(format!(
+                    "Saved\n{}",
+                    planning::today(path, &new)
+                        .unwrap_or_else(|_| "Schedule requires review".into())
+                ));
+            }
             self.history.push_str("\nDecision confirmed and saved.");
             return Ok("Saved".into());
         }
@@ -222,7 +242,14 @@ impl Session {
 
         let remote = !receipt.is_empty();
         let mut repo = Some(repo);
-        let (reply, actions) = if planning::is_request(input) {
+        let (reply, actions) = if input.starts_with("/adjust ") {
+            let old = planning::today(path, &before).unwrap_or_default();
+            let change = command(&mut a, input)?;
+            drop(repo.take());
+            let next = planning::serve(path, &mut a, "/today")?;
+            let moved = planning::moved(path, &old, &a);
+            (format!("{change}\n{moved}\n{next}"), vec![])
+        } else if planning::is_request(input) {
             drop(repo.take());
             (planning::serve(path, &mut a, input)?, vec![])
         } else if input.starts_with('/')

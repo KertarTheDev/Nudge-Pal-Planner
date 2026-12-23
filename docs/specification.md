@@ -86,5 +86,16 @@ project. Apply each matching availability rule as an additional intersection.
 
 Cache the reviewed week in memory by canonical workspace, input revision and
 start date for up to one hour. Check the current approval before using it.
-Opt-in Telegram background refresh is part of the approval manifest. Poll
-every five minutes independently of reminders. Do not save a background draft.
+Automatic Telegram background review is part of the approval manifest. Poll
+after startup and every minute after each pass independently of reminders.
+Disabling unattended inference leaves rolling allocation active. Do not save a background draft.
+
+## One rolling plan
+
+Anchor allocations to the current local day. Every live view including now,
+the hour, today, tomorrow and monthly workload uses the same 30-day simulation.
+The detailed week and rough monthly projection are views. They require no
+activation. An explicit save only snapshots the requested days. Expiring
+interruptions, low energy and postponements are decisions. Recompute displaced
+work without assuming completion. Preserve locks and expose impossible deadlines,
+unallocated important work and neglected optional items. Keep the five-tool API.

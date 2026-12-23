@@ -217,7 +217,7 @@ environment file. For troubleshooting use `journalctl --user -u nudgepal.service
   fallback provider receives the request. The next request retries automatically.
   Connection attempts have a four-second connect limit. An unresponsive connected
   model can take up to NUDGEPAL_TIMEOUT seconds per exchange (5 to 600, default 120).
-- /today, /inbox, /review and reminders remain local. Forecast commands
+- /inbox, /review and reminder delivery remain local. Forecast commands
   try the approved model first and fall back to local scheduling.
   Telegram itself needs Internet access. A down Pi cannot send an outage notice.
 - Two workers are enabled by default (range 1 to 8). Each account runs in order.
@@ -274,8 +274,8 @@ by /confirm reverts the latest commit, which can include manual work.
 ```
 
 Use /lock YYYY-MM-DD HH:MM for the start of a saved flexible block and /unlock
-to release it. After interruptions update /edit ID remaining_min 20 and re-run
-/plan today. Completed and locked blocks remain. Elapsed unconfirmed work can
+to release it. If you finished part of an interrupted task, record /edit ID remaining_min 20.
+The live plan updates automatically. Completed and locked blocks remain. Elapsed unconfirmed work can
 move forward. Time passing never marks a task done. Energy windows are preferences.
 Enter a completion as /done ID 25 or /done ID@YYYY-MM-DD-02 10 for a second daily
 occurrence. The last number is actual minutes. Use skip_policy=skip missed to
@@ -303,34 +303,60 @@ than 17:00. Use explicit available_windows for another person's actual hours.
 
 ## Rolling forecasts
 
-- /horizon previews the seven days starting today. /preview tomorrow considers
-  the week starting tomorrow and shows just tomorrow. /plan tomorrow saves
-  only that day. /plan today 7 saves the rolling week. /plan week still
-  starts on the next Monday.
-- /outlook groups the next 30 days into weeks and a final partial week.
-  It shows calendar minutes, estimated work due, milestones, overdue work and
-  model focus choices when available. Fixed minutes sum event durations.
-  They are not a measure of remaining capacity.
-- /now uses the same model recommendations alongside local time, available
-  minutes, energy and confirmed constraints.
-- For these commands a configured and approved model receives planning data.
-  The first call assesses priorities. A separate review checks the proposed
-  seven days. Neither call has tools. The host validates IDs and times,
-  applies corrections and computes the result. Use an OpenAI-compatible
-  server supporting JSON object output. If review is unavailable, the
-  result says "Local estimate". Direct /plan still saves that result.
-- The in-memory forecast is specific to the workspace, contents and start
-  date. It expires after one hour or on restart. The next request sees
-  Markdown changes immediately. A forecast never rewrites saved schedules.
-  Changes to requested span, existing allocations and the current time can
-  change the slots. Lock commitments you need to keep.
-- Optional `NUDGEPAL_BACKGROUND=yes` in the service environment lets the
-  Telegram worker check active accounts every five minutes. Set this before
-  /approve-model and keep the same setting at startup. The approved
-  model may then receive context while you are away. It refreshes today's
-  rolling forecast if missing, changed or expired. This uses inference even
-  without a chat request. A failed refresh retries at a later check. No
-  forecasts, tool traces or model deliberations are pushed to Telegram.
+There is no activation command. A rolling allocation starts today and covers
+30 local dates. Overdue and deadline-bound tasks get priority with their
+prerequisites. Flexible activities rotate according to recent service and
+project load. The scheduler tries to space multiple weekly sessions. If work
+cannot fit, the outlook identifies unfinished, late or unplaced items.
+
+| Request | Result |
+| --- | --- |
+| /now 5 | A starting cue for the current block, limited to five minutes |
+| /hour | Blocks overlapping the next hour |
+| /today | Today's live allocation, even before saving any schedule |
+| /preview tomorrow | Tomorrow's slice of the same allocation |
+| /horizon | Seven days of detail |
+| /outlook | Monthly workload, projected shortfalls, focus and milestones |
+
+For temporary changes, say what happened and how long it affects you. Check
+the proposed change and confirm. These direct commands also work offline.
+
+```text
+/adjust busy 60
+/adjust low 90
+/adjust defer 45 TASK_ID
+/adjust clear
+```
+
+Replace TASK_ID with an active task, activity or routine ID. Each direct
+adjustment is one decision in Git. Busy reserves time starting now. Low
+delays demanding and unknown-energy work. Defer postpones a specific item.
+A new duration replaces the previous one of the same kind. Adjustments last
+1 to 1440 minutes and expire automatically. Clear removes all of them.
+Use /undo to revert the last decision. Use /now 30 low to try a temporary
+scenario without saving. For future appointments use calendar entries.
+
+Allocation is provisional. Only /plan snapshots the chosen span, for example
+/plan tomorrow or /plan today 7. /plan week starts next Monday. The live plan
+can move unlocked work as circumstances change. Locks and completions are
+preserved. Explicit spans outside the 30 days use separate date-range planning.
+The scheduler is greedy. Check risks and adjust estimates when needed.
+
+The Telegram worker checks active repositories on startup and every minute
+after each pass. It recomputes on change, local date rollover, restart or
+hourly expiry. The terminal computes on demand. Derived plans stay in memory.
+The worker uses the same allocation for enabled reminders. Background refresh
+alone never sends messages or creates Git commits.
+
+**Privacy change in alpha.4**: once approved, the configured model can receive
+context without a chat request. Two read-only calls assess priorities and
+review the week against 30-day workload. To disable unattended inference
+set `NUDGEPAL_BACKGROUND=no` before /approve-model and use the same settings at
+service startup. Local rolling allocation continues in either case. On-demand
+planning still uses the approved endpoint. With no approval or unavailable
+review the scheduler shows a labelled local estimate. Direct /plan still
+saves that result. Use an OpenAI-compatible server supporting JSON object output.
+
 - Confirmed participant and environment availability can apply across
   projects. Use identical comma-separated labels on items or projects and
   on active preference records. All matching rules must fit. A day omitted
@@ -354,7 +380,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 and alpha.3 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.

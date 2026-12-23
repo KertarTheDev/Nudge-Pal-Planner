@@ -37,3 +37,8 @@ build and GitHub builds can have different glibc requirements.
 For alpha.3, verify forecast cache invalidation, typed edits, six overdue
 items, offline planning and the two no-tool model requests. Repeat workspace
 approval after changing tools, planning policy or background refresh.
+
+For alpha.4 compare the next action, hour, today, tomorrow, week and monthly
+view. Check one-commit interruption handling and undo, weekly spacing, locks
+beyond the first week, constrained capacity and partial work. Reapprove the
+background model policy before running the Telegram service.

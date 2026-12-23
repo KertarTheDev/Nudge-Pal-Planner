@@ -19,15 +19,16 @@ facts despite output checks. Keep sensitive data in a separate terminal-only wor
 History, queues and repositories are unencrypted on the host. Test with fictional data
 and keep backups. Do not rely on the alpha for safety-critical reminders.
 
-## Alpha.3 rolling forecasts
+## Alpha.4 rolling planning
 
-- Recheck the two JSON requests on the LAN server, including long reasoning,
-  malformed results, many simultaneous deadlines and sustained Pi uptime.
-  API compatibility and quality of the model's suggestions vary.
-- Forecasts are memory-only and forecasts for different start dates can
-  differ. Compare stability across day boundaries and multi-account load.
-  Measure inference cost before enabling unattended refresh broadly.
-- The scheduler remains greedy. It can miss feasible rearrangements. The
-  outlook aggregates milestones and calendar load without simulating the
-  last 23 days. Shared rules need matching labels. Inferred suitability is
-  advisory and corrections become durable only after an explicit decision.
+- All live views share one in-memory allocation over 30 days. Test midnight,
+  clock transitions, long sessions, alert volume and frequent account changes
+  with the actual Pi and LAN server. Compare background cost on large accounts.
+- Ranking and placement are greedy. They can miss feasible rearrangements.
+  Test scarce shared resources, repeated partial progress, recurring catch-up
+  and starvation under sustained overload. Missed deadlines and unmet targets
+  require user review. Model preferences remain provisional.
+- Terminal sessions recompute on demand. An unattended Telegram service
+  maintains the live plan. A restart rebuilds derived state from Git and can
+  produce different advice. Extended date ranges outside the live horizon
+  use separate explicit planning.

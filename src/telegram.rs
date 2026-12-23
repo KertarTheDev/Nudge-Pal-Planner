@@ -332,14 +332,14 @@ impl Bot {
                 thread::sleep(Duration::from_millis(500))
             }
         });
-        if planning::automatic() {
+        {
             let forecasts = self.worker()?;
             thread::spawn(move || {
                 loop {
-                    thread::sleep(Duration::from_secs(300));
                     if forecasts.refresh().is_err() {
                         eprintln!("Forecast refresh interrupted")
                     }
+                    thread::sleep(Duration::from_secs(60));
                 }
             });
         }
@@ -435,7 +435,10 @@ impl Bot {
             let Ok(mut data) = repo.read() else { continue };
             drop(repo);
             if self.account(id)? == Some((path.clone(), revision)) {
-                let _ = agent::ask(&path, &mut data, "/horizon", "", true);
+                let _ = planning::today(&path, &data);
+                if planning::automatic() && env::var_os("NUDGEPAL_MODEL").is_some() {
+                    let _ = agent::ask(&path, &mut data, "/horizon", "", true);
+                }
             }
         }
         Ok(())
@@ -483,11 +486,16 @@ impl Bot {
                     && (0..300).contains(&(now.naive_local() - t).num_seconds())
                 {
                     let mut snapshot = a.clone();
-                    notices.push((key.to_owned(), stamp, command(&mut snapshot, cmd)?));
+                    let message = if cmd == "/today" {
+                        planning::today(&path, &a)?
+                    } else {
+                        command(&mut snapshot, cmd)?
+                    };
+                    notices.push((key.to_owned(), stamp, message));
                 }
             }
             if field(profile, "notify_blocks") == "yes"
-                && let Some(schedule) = a.get(&format!("schedule/{day}.md"))
+                && let Ok(schedule) = planning::today(&path, &a)
             {
                 for line in schedule.lines() {
                     let line = line.trim_start_matches("[locked] ");

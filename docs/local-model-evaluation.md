@@ -184,3 +184,13 @@ The optimized alpha.3 Linux binary repeated the same fictional trial with
 the 6144-token cap. Strategy and review used 1518 and 170 completion tokens.
 Both urgent items were scheduled and the noisy activity was deferred. The
 project-hours proposal was intentionally left unconfirmed.
+
+## Alpha.4 rolling allocation
+
+The Qwen4 35B OpenRouter check kept two fictional overdue tasks on the first
+day and moved noisy practice into a later day's early evening. A separate
+interruption request produced Adjustment=busy 60. The proposal was left
+unconfirmed. Local integration tests cover reallocation, Git and undo.
+The model fixture checks that today, the next hour, a five-minute action,
+the week and tomorrow share the same pair of strategy and review calls,
+then a profile edit invalidates that pair. Native Pi operation is pending.

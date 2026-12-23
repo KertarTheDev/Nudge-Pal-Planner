@@ -6,7 +6,7 @@ fn minute(s: &str) -> Option<usize> {
     let (h, m) = (h.parse::<usize>().ok()?, m.parse::<usize>().ok()?);
     (h < 24 && m < 60).then(|| h * 60 + m)
 }
-fn time(m: usize) -> String {
+pub(crate) fn time(m: usize) -> String {
     format!("{:02}:{:02}", m / 60, m % 60)
 }
 fn weekday(s: &str, d: NaiveDate) -> bool {
@@ -216,6 +216,18 @@ pub fn span(a: &Files, arg: &str) -> Result<(NaiveDate, i64)> {
     Ok((first, days))
 }
 pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<String> {
+    Ok(compute(a, arg, save, advice, false)?.join("\n\n"))
+}
+pub fn simulate(a: &Files, advice: &Advice) -> Result<Vec<String>> {
+    compute(&mut a.clone(), "today 30", false, advice, true)
+}
+fn compute(
+    a: &mut Files,
+    arg: &str,
+    save: bool,
+    advice: &Advice,
+    rolling: bool,
+) -> Result<Vec<String>> {
     let (first, days) = span(a, arg)?;
     let now = clock(a)?;
     let today = now.date_naive();
@@ -227,8 +239,16 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
     let mut skipped = std::collections::HashMap::new();
     let mut ordered = Vec::new();
     // Propagate deadline pressure to prerequisites before selecting other work.
-    let mut priority: std::collections::HashMap<_, _> =
-        all.iter().map(|r| (r.id, tier(*r, first))).collect();
+    let mut priority: std::collections::HashMap<_, _> = all
+        .iter()
+        .map(|r| {
+            let mut level = tier(*r, first);
+            if rolling && due(*r).is_some_and(|d| d < first + Duration::days(days)) {
+                level = level.min(3)
+            }
+            (r.id, level)
+        })
+        .collect();
     let mut bounds = std::collections::HashMap::new();
     for r in &all {
         if let Some(day) = r
@@ -280,13 +300,24 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
             break;
         }
     }
-    all.sort_by_key(|r| {
+    // With the same deadline, give scarce windows first choice.
+    all.sort_by_cached_key(|r| {
         (
             priority[r.id],
             bounds
                 .get(r.id)
                 .copied()
                 .unwrap_or(chrono::NaiveDateTime::MAX),
+            if rolling {
+                r.f("available_windows")
+                    .split(',')
+                    .filter_map(constraints::availability_window)
+                    .map(|(_, (s, e))| e - s)
+                    .reduce(|x, y| x + y)
+                    .unwrap_or(usize::MAX)
+            } else {
+                0
+            },
             advice.order(*r),
             rank(*r),
         )
@@ -338,6 +369,10 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
             continue;
         }
         for line in v.lines() {
+            if rolling && !line.starts_with("[locked] ") {
+                continue;
+            }
+            let line = line.trim_start_matches("[locked] ");
             let Some((start, end)) = line
                 .split_whitespace()
                 .next()
@@ -369,7 +404,38 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
         .filter(|r| r.id.starts_with("PRJ-") && r.active())
         .map(|r| (r.id, r.f("preferred_windows")))
         .collect();
+    // A lock on day 12 already owns its effort on day one.
+    if rolling {
+        for offset in 0..days {
+            let day = first + Duration::days(offset);
+            if let Some(text) = a.get(&format!("schedule/{day}.md")) {
+                for line in text.lines().filter_map(|l| l.strip_prefix("[locked] ")) {
+                    let mut fields = line.split_whitespace();
+                    if let Some((s, e)) = fields.next().and_then(window) {
+                        for id in fields.take(2) {
+                            if let Some(left) = remaining.get_mut(id) {
+                                *left = left.saturating_sub(e - s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut counts = std::collections::HashMap::new();
+    let mut served = std::collections::HashMap::new();
+    let mut locked_effort = std::collections::HashMap::new();
+    let adjustments = rolling::Changes::read(profile, now);
+    let prerequisites: std::collections::HashSet<_> = all
+        .iter()
+        .flat_map(|r| r.f("depends_on").split(',').map(str::trim))
+        .collect();
+    let mut share = std::collections::HashMap::new();
+    for r in &all {
+        if let Ok(day) = r.f("last_done").parse::<NaiveDate>() {
+            served.insert(r.id, day);
+        }
+    }
     let mut caught = false;
     for i in 0..days {
         let d = first
@@ -386,7 +452,13 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
         }
         let mut blocks = vec![];
         let mut retained = Vec::new();
-        previous_blocks(a, d, start, &mut free, &mut remaining, &mut retained)?;
+        let changes = adjustments.day(d);
+        if rolling {
+            // Reconsider all unlocked work including a block in progress.
+            previous_blocks(a, d, 0, &mut free, &mut locked_effort, &mut retained)?;
+        } else {
+            previous_blocks(a, d, start, &mut free, &mut remaining, &mut retained)?;
+        }
         for line in &retained {
             let mut parts = line.trim_start_matches("[locked] ").split_whitespace();
             if let Some((_, e)) = parts.next().and_then(window) {
@@ -413,6 +485,18 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
             }
         }
         let mut risks = vec![];
+        if changes.busy > start {
+            free[start..changes.busy].fill(false);
+            risks.push(format!("Unavailable until {}", time(changes.busy)));
+            if retained
+                .iter()
+                .filter_map(|l| l.strip_prefix("[locked] "))
+                .filter_map(|l| window(l.split_whitespace().next()?))
+                .any(|(s, e)| e > start && s < changes.busy)
+            {
+                risks.push("Fixed conflict with interruption".into())
+            }
+        }
         for (s, e) in ruleset.on(d) {
             free[s..e].fill(false);
         }
@@ -449,11 +533,22 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                 ));
             }
         }
+        if rolling && i % 7 == 0 {
+            caught = false;
+        }
         let capacity = free.iter().filter(|v| **v).count();
         let buffer = (capacity * percent).div_ceil(100);
         let mut budget = capacity - buffer;
         if days >= 7
             && !caught
+            && (!rolling
+                || !all.iter().any(|r| {
+                    r.active()
+                        && bounds
+                            .get(r.id)
+                            .is_some_and(|at| at.date() <= d + Duration::days(1))
+                        && remaining.get(r.id).is_some_and(|n| *n > 0)
+                }))
             && budget >= 120
             && !all.iter().any(|r| {
                 r.active() && priority[r.id] <= 2 && remaining.get(r.id).is_some_and(|n| *n > 0)
@@ -466,7 +561,42 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
         let energy_by_period = ["Morning", "Afternoon", "Evening"]
             .map(|period| constraints::energy(field(profile, period)));
         let mut used = 0;
-        for (&r, occurrence) in all.iter().flat_map(|r| {
+        // Reorder only independent discretionary work. Dependency and deadline
+        // order is protected. Rotate by previous service, then by group load.
+        let mut candidates = all.clone();
+        if rolling {
+            let tail = &mut candidates[..];
+            let mut flexible: Vec<_> = tail
+                .iter()
+                .copied()
+                .filter(|r| {
+                    !bounds.contains_key(r.id)
+                        && !prerequisites.contains(r.id)
+                        && r.f("depends_on").is_empty()
+                        && priority[r.id] >= 5
+                })
+                .collect();
+            flexible.sort_by_cached_key(|r| {
+                let last = served.get(r.id).copied();
+                let group = r.f("project");
+                (
+                    last,
+                    share.get(group).copied().unwrap_or(0usize),
+                    priority[r.id],
+                    advice.order(*r),
+                )
+            });
+            let mut slots = flexible.into_iter();
+            for r in tail.iter_mut().filter(|r| {
+                !bounds.contains_key(r.id)
+                    && !prerequisites.contains(r.id)
+                    && r.f("depends_on").is_empty()
+                    && priority[r.id] >= 5
+            }) {
+                *r = slots.next().unwrap();
+            }
+        }
+        for (&r, occurrence) in candidates.iter().flat_map(|r| {
             let times = if r.id.starts_with("A-") || r.id.starts_with("R-") {
                 daily_count(*r)
             } else {
@@ -523,6 +653,7 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                     continue;
                 }
                 if retained.iter().any(|line| line.contains(&key)) {
+                    served.insert(r.id, d);
                     *count += 1;
                     continue;
                 }
@@ -536,6 +667,17 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                         .parse::<NaiveDate>()
                         .is_ok_and(|end| end < d);
                 if goal > 0 {
+                    if rolling
+                        && span > 1
+                        && goal > 1
+                        && exception(r, d) != Some(true)
+                        && let Some(last) = served.get(r.id)
+                        && (d - *last).num_days() < span / goal as i64
+                        && (period + Duration::days(span) - d).num_days()
+                            > goal.saturating_sub(*count) as i64
+                    {
+                        continue;
+                    }
                     if (*count >= goal && exception(r, d) != Some(true))
                         || r.f("repeat_until")
                             .parse::<NaiveDate>()
@@ -579,7 +721,10 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                     continue;
                 };
                 task = *t
-            } else if !repeated && project_actions.contains(r.id) && priority[r.id] > 2 {
+            } else if !repeated
+                && project_actions.contains(r.id)
+                && priority[r.id] > if rolling { 3 } else { 2 }
+            {
                 continue;
             }
             let left = remaining.entry(task.id).or_insert(estimate(task, &learned));
@@ -593,7 +738,7 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                 risks.push(format!("{} overflow {}", r.f("priority"), r.title));
                 continue;
             }
-            let mut earliest = 0;
+            let mut earliest = changes.earliest(task).max(changes.earliest(r));
             let blocked = task
                 .f("depends_on")
                 .split(',')
@@ -627,7 +772,12 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
             {
                 continue;
             }
-            let protected = priority[task.id] <= 2 || urgent(task, d);
+            let protected = priority[task.id] <= 2
+                || urgent(task, d)
+                || (rolling
+                    && bounds
+                        .get(task.id)
+                        .is_some_and(|at| at.date() < first + Duration::days(days)));
             if !protected && (advice.later(task, d) || advice.later(r, d)) {
                 risks.push(format!("Deferred {} for a later day", task.id));
                 continue;
@@ -700,7 +850,7 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                     .and_then(|l| l.get(..5))
                     .and_then(minute);
                 let suitable = |s, n| suggested.iter().all(|ranges| fits(ranges, s, n));
-                let slot_for = |n: usize| {
+                let slot_for = |n: usize, limit: usize| {
                     free[..limit]
                         .windows(n)
                         .enumerate()
@@ -735,11 +885,21 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                         })
                         .map(|(i, _)| i)
                 };
-                let mut slot = if n <= budget { slot_for(n) } else { None };
+                let mut slot = if n <= budget {
+                    slot_for(n, limit)
+                } else {
+                    None
+                };
                 if !repeated && task.f("splittable") == "yes" {
                     while n > 10 && (n > budget || slot.is_none()) {
                         n = (n - 5).min(budget.max(10));
-                        slot = slot_for(n)
+                        slot = slot_for(n, limit)
+                    }
+                }
+                if rolling && limit < 1440 && n <= budget && slot.is_none() {
+                    slot = slot_for(n, 1440);
+                    if slot.is_some() {
+                        risks.push(format!("Cannot meet time for {}. Recovery today.", task.id));
                     }
                 }
                 if n > budget || slot.is_none() {
@@ -763,6 +923,11 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                     if r.id == task.id { "" } else { task.id },
                     task.title
                 ));
+                served.insert(r.id, d);
+                let group = r.f("project");
+                if !group.is_empty() {
+                    *share.entry(group).or_insert(0usize) += n
+                }
                 budget -= n;
                 used += n;
                 *left -= n;
@@ -825,7 +990,11 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                 return fail("Malformed block");
             };
             if s >= e || occupied[s..e].iter().any(|b| *b) {
-                return fail(format!("Overloaded: overlapping fixed blocks on {d}"));
+                if rolling && s < e {
+                    risks.push(format!("Fixed conflict on {d}"));
+                } else {
+                    return fail(format!("Overloaded: overlapping fixed blocks on {d}"));
+                }
             }
             occupied[s..e].fill(true)
         }
@@ -867,6 +1036,12 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
                 }
             }
         }
+        if rolling {
+            // The monthly projection already accounts for flexible carryover.
+            risks.retain(|line| {
+                !line.starts_with("P3 overflow") && !line.starts_with("P2 overflow")
+            });
+        }
         let text = format!(
             "# {d}\n{used} focus minutes · {buffer} min buffer\n{}\n{}",
             blocks.join("\n"),
@@ -884,7 +1059,7 @@ pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<S
             edit(a, &id, "next_due", &v)?
         }
     }
-    Ok(output.join("\n\n"))
+    Ok(output)
 }
 
 fn exception(r: Row, d: NaiveDate) -> Option<bool> {
@@ -988,7 +1163,7 @@ fn preference(text: &str, sleep: usize) -> Option<Window> {
     }
 }
 
-fn window(text: &str) -> Option<(usize, usize)> {
+pub(crate) fn window(text: &str) -> Option<(usize, usize)> {
     let (s, e) = text.trim().split_once('-')?;
     let (s, e) = (
         minute(s.trim())?,
