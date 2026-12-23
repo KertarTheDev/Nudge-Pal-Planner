@@ -145,6 +145,29 @@ fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result
         );
     }
     let target = value.trim();
+    if key == "allocation"
+        && (!owner.starts_with("C-")
+            || calendar::rule(target).is_none()
+            || all
+                .iter()
+                .any(|r| r.id == owner && !r.f("start").is_empty()))
+    {
+        return fail("Use an untimed calendar item and a valid allocation");
+    }
+    if key == "occurrence" {
+        let (date, spec) = calendar::occurrence(target).ok_or("Invalid occurrence override")?;
+        let record = all
+            .iter()
+            .find(|r| r.id == owner && owner.starts_with("C-") && r.f("start").is_empty())
+            .ok_or("Select an existing untimed calendar item")?;
+        if spec != "clear"
+            && schedule::window(spec).is_none()
+            && spec != "0"
+            && !calendar::allows_effort(*record, date)
+        {
+            return fail("Select a flexible work date");
+        }
+    }
     if !target.is_empty() {
         let day = |d: &str| d.trim().parse::<NaiveDate>().is_ok();
         let valid = match key.to_lowercase().as_str() {
@@ -215,7 +238,20 @@ pub fn edit(a: &mut Files, id: &str, k: &str, v: &str) -> Result<()> {
         return fail("Ambiguous ID");
     }
     let key = r.key.to_string();
-    let new = if k == "check" {
+    if k == "start" && !r.f("allocation").is_empty() {
+        return fail("Set a dated occurrence instead of changing every start");
+    }
+    let new = if k == "occurrence" {
+        let (date, spec) = calendar::occurrence(v.trim()).ok_or("Invalid occurrence override")?;
+        if spec != "clear" && calendar::replaces_assignment(*r, date) {
+            return fail("Clear the previous weekly assignment first");
+        }
+        set(
+            r.raw,
+            &calendar::override_key(date),
+            if spec == "clear" { "" } else { spec },
+        )
+    } else if k == "check" {
         let target = format!("- [ ] {v}");
         if !r.raw.lines().any(|l| l.trim() == target) {
             return fail("Unknown checklist entry");
@@ -274,6 +310,9 @@ pub fn add(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
         } else {
             record = set(&record, k, v)
         }
+    }
+    if !field(&record, "allocation").is_empty() && !field(&record, "start").is_empty() {
+        return fail("Choose fixed or flexible timing");
     }
     if let Some(r) = all.iter().find(|r| {
         r.id.starts_with(&format!("{ty}-"))

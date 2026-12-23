@@ -8,6 +8,7 @@ use std::{
 };
 mod activity;
 mod agent;
+mod calendar;
 mod constraints;
 mod domain;
 mod menu;
@@ -277,6 +278,24 @@ impl Session {
                 ))
             }
             (msg, actions)
+        } else if let Some(change) = input.strip_prefix("/propose-calendar ") {
+            let mut parts = change.splitn(3, ' ');
+            let id = parts.next().unwrap_or("");
+            let field = parts.next().unwrap_or("");
+            let value = parts.next().unwrap_or("");
+            let title = rows(&a)
+                .into_iter()
+                .find(|r| {
+                    r.id == id
+                        && r.active()
+                        && r.id.starts_with("C-")
+                        && matches!(field, "allocation" | "occurrence")
+                })
+                .ok_or("Select calendar item")?
+                .title
+                .to_string();
+            let msg = command(&mut a, &format!("/edit {change}"))?;
+            (msg, vec![format!("{title} ({id}): {field} {value}")])
         } else if let Some(id) = input.strip_prefix("/propose-done ") {
             let msg = command(&mut a, &format!("/done {id}"))?;
             (msg.clone(), vec![format!("Complete {id}?")])

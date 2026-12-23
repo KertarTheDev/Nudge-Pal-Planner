@@ -204,3 +204,15 @@ starting the requested invoice timer. The noninteractive test deliberately
 discarded the proposal. A separate process reused the reviewed forecast.
 The offline fixture checks reuse after interruption and invalidation on
 a strategic edit. The LAN model and actual Telegram menus need device tests.
+
+## Alpha.6 untimed calendar
+
+In a fictional Qwen4 35B trial on OpenRouter at 100k, the model interpreted
+a weekday museum shift as 180 flexible minutes per weekday and an externally
+timed workshop as one 80-minute weekend allowance including travel. A third
+entry without a duration remained unresolved. Qwen proposed a dated change
+on the existing workshop. The noninteractive trial discarded the proposal.
+The first trial exposed missing flexible minutes in monthly totals. A
+regression test now checks seven days of flexible work and the separate
+weekly pending allowance. Local Telegram simulations check both worker
+notifications and calendar confirmation and undo.

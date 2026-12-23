@@ -48,3 +48,8 @@ rejection of stale controls and unconfirmed changes, two isolated accounts,
 capture, confirmation, pause, resume, postponement and explicit completion.
 Use private state permissions. Keep SQLite and Markdown outside the archive.
 Repeat local model approval for each workspace before restarting the bot.
+
+For alpha.6 verify previews with unknown event times, weekly capacity,
+single-date changes, conflicting assignments, workload accounting and
+Telegram wake-ups. Verify model interpretation with fictional data. Repeat
+local approval after the tool description and planning policy changes.

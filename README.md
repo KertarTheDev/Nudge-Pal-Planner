@@ -12,7 +12,7 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-This guide covers **1.0.0-alpha.5**. Older ZIP releases use Kilo.
+This guide covers **1.0.0-alpha.6**. Older ZIP releases use Kilo.
 When upgrading an existing Linux installation, repeat /approve-model for each
 workspace after selecting your model and background settings. See the
 [upgrade guide](package/README.md#upgrade-from-alpha1).
@@ -28,6 +28,15 @@ The rolling plan survives restarts in a private local SQLite file per workspace.
 It contains readable task information. Keep application state protected alongside
 your private Git history. [Activity tracking](package/README.md#optional-activity-tracking)
 is optional. A timer never completes work automatically.
+
+## Calendar entries without a fixed start
+
+An incomplete calendar entry no longer blocks the entire forecast. The
+planner flags missing hours and can suggest a pattern from the original
+description. Confirm it under **My tasks > Calendar**. Flexible work can
+move around appointments. When someone else assigns a weekly slot, the
+planner leaves capacity free until you know the time. See the
+[calendar guide](package/README.md#flexible-calendar-entries).
 
 ## Planning a realistic week
 

@@ -56,7 +56,26 @@ pub fn final_answer(a: &Files, input: &str, reply: &str) -> String {
     }
     reply.into()
 }
+#[derive(Default)]
+struct Signals {
+    jobs: Mutex<Vec<thread::Thread>>,
+    delivery: Mutex<Option<thread::Thread>>,
+}
+impl Signals {
+    fn send(&self) {
+        if let Some(worker) = self.delivery.lock().unwrap().as_ref() {
+            worker.unpark()
+        }
+    }
+    fn work(&self) {
+        for worker in self.jobs.lock().unwrap().iter() {
+            worker.unpark()
+        }
+    }
+}
 struct Bot {
+    signals: Arc<Signals>,
+    http: ureq::Agent,
     home: PathBuf,
     db: Connection,
     token: String,
@@ -89,7 +108,9 @@ impl Bot {
     }
     fn call(&self, name: &str, payload: Value) -> Result<Value> {
         let url = format!("https://api.telegram.org/bot{}/{name}", self.token);
-        let result: Value = ureq::post(url)
+        let result: Value = self
+            .http
+            .post(url)
             .config()
             .http_status_as_error(false)
             .max_redirects(0)
@@ -211,19 +232,13 @@ impl Bot {
                 mapped = Some(refresh)
             }
         }
-        if let Some(q) = cb["id"].as_str() {
-            let mut payload = json!({"callback_query_id":q});
-            if expired {
-                payload["text"] = json!("This button expired. Refreshing the menu.")
-            }
-            let _ = self.call("answerCallbackQuery", payload);
-        }
         if let Some((id, text)) = verified(mapped.as_ref().unwrap_or(event)) {
             if let Some((_, rev)) = self.account(id)? {
                 let stamp = mapped.as_ref().unwrap_or(event)["message"]["date"]
                     .as_i64()
                     .unwrap_or(0);
                 self.db.execute("INSERT OR IGNORE INTO jobs(uid,id,revision,stamp,body) SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM deliveries WHERE uid=?)",params![update,id,rev,stamp,text,update])?;
+                self.signals.work();
             } else if text == "/start" {
                 self.db
                     .execute("INSERT OR IGNORE INTO requests VALUES(?)", [id])?;
@@ -233,6 +248,13 @@ impl Bot {
             "INSERT OR REPLACE INTO cursor VALUES(1,?,unixepoch())",
             [update + 1],
         )?;
+        if let Some(q) = cb["id"].as_str() {
+            let mut payload = json!({"callback_query_id":q});
+            if expired {
+                payload["text"] = json!("This button expired. Refreshing the menu.")
+            }
+            let _ = self.call("answerCallbackQuery", payload);
+        }
         Ok(())
     }
     fn work(&self) -> Result<bool> {
@@ -282,6 +304,11 @@ impl Bot {
                                 "No pending decision"=>"No pending decision. Send the request again.".into(),
                                 "Pause the running activity first"=>"Pause the running activity first.".into(),
                                 "Confirm or cancel the pending decision first"=>"Confirm or cancel the pending change first.".into(),
+                                "Clear the previous weekly assignment first"=>"This week already has an assignment. Clear that date first from My tasks > Calendar > Set one date using YYYY-MM-DD clear.".into(),
+                                "Invalid occurrence override"|"Select a flexible work date"|"Use an untimed calendar item and a valid allocation"=>"Check the date and duration in My tasks > Calendar. No change saved.".into(),
+                                "Dependency cycle"=>"Planning stopped. Check tasks for circular dependencies.".into(),
+                                "Calendar time ambiguous or missing at clock change"=>"Check event hours at the clock change.".into(),
+                                _ if planning::is_request(cmd)=>"Unable to build this view. Check Calendar and try again, or use the local terminal for details.".into(),
                                 _=>"Invalid input or unavailable action. Choose an option to try again.".into()
                             }
                         }
@@ -315,6 +342,7 @@ impl Bot {
                 .execute("UPDATE jobs SET busy=0 WHERE uid=?", [update])?;
         }
         result?;
+        self.signals.send();
         Ok(true)
     }
     fn worker(&self) -> Result<Self> {
@@ -323,6 +351,8 @@ impl Bot {
             token: self.token.clone(),
             db: database(&self.home)?,
             sessions: self.sessions.clone(),
+            signals: self.signals.clone(),
+            http: self.http.clone(),
         })
     }
     fn background(&self) -> Result<()> {
@@ -337,23 +367,25 @@ impl Bot {
         for _ in 0..workers {
             let bot = self.worker()?;
             thread::spawn(move || {
+                bot.signals.jobs.lock().unwrap().push(thread::current());
                 loop {
                     match bot.work() {
                         Ok(true) => continue,
                         Ok(false) => (),
                         Err(_) => eprintln!("Job interrupted"),
                     }
-                    thread::sleep(Duration::from_millis(350));
+                    thread::park_timeout(Duration::from_secs(2));
                 }
             });
         }
         let delivery = self.worker()?;
         thread::spawn(move || {
+            *delivery.signals.delivery.lock().unwrap() = Some(thread::current());
             loop {
                 if delivery.flush().is_err() {
                     eprintln!("Delivery interrupted")
                 }
-                thread::sleep(Duration::from_millis(500))
+                thread::park_timeout(Duration::from_secs(1))
             }
         });
         {
@@ -441,6 +473,7 @@ impl Bot {
             tx.execute("INSERT INTO deliveries(uid,id,revision,body,status,expires) VALUES(-abs(random()),?,?,?,'ready',unixepoch()+?)",params![id,rev,body,ttl])?;
         }
         tx.commit()?;
+        self.signals.send();
         Ok(())
     }
     fn refresh(&self) -> Result<()> {
@@ -634,6 +667,8 @@ pub fn run(args: &[String]) -> Result<()> {
         home,
         token: String::new(),
         sessions: Default::default(),
+        signals: Default::default(),
+        http: ureq::Agent::new_with_defaults(),
     };
     let action = args.get(2).map(String::as_str).unwrap_or("list");
     if args[1] == "telegram" {
@@ -752,6 +787,8 @@ fn private_delivery() {
         db: database(temp.path()).unwrap(),
         token: String::new(),
         sessions: Default::default(),
+        signals: Default::default(),
+        http: ureq::Agent::new_with_defaults(),
     };
     for id in [1, 2] {
         let path = temp.path().join(id.to_string());
@@ -874,6 +911,8 @@ fn private_navigation() {
         db: database(temp.path()).unwrap(),
         token: String::new(),
         sessions: Default::default(),
+        signals: Default::default(),
+        http: ureq::Agent::new_with_defaults(),
     };
     for id in [1, 2] {
         let path = temp.path().join(id.to_string());
@@ -955,4 +994,43 @@ fn private_navigation() {
     let old = token(&page, "Resume");
     bot.db.execute("UPDATE buttons SET expires=0", []).unwrap();
     assert!(send(1, 58, &old).0.contains("Choose an action"));
+}
+
+#[test]
+fn queued_updates_signal_both_workers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = database(tmp.path()).unwrap();
+    let path = tmp.path().join("test");
+    drop(Repo::open(&path).unwrap());
+    db.execute(
+        "INSERT INTO accounts VALUES(?,?,1,1)",
+        params![1, path.to_str()],
+    )
+    .unwrap();
+    let bot = Bot {
+        signals: Default::default(),
+        http: ureq::Agent::new_with_defaults(),
+        home: tmp.path().into(),
+        db,
+        token: String::new(),
+        sessions: Default::default(),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let waiter = |name: &'static str| {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            thread::park();
+            tx.send(name).unwrap();
+        })
+    };
+    let jobs = waiter("job");
+    let delivery = waiter("reply");
+    bot.signals.jobs.lock().unwrap().push(jobs.thread().clone());
+    *bot.signals.delivery.lock().unwrap() = Some(delivery.thread().clone());
+    bot.enqueue(&json!({"update_id":1,"message":{"from":{"id":1,"is_bot":false},"chat":{"id":1,"type":"private"},"date":chrono::Utc::now().timestamp(),"text":"/start"}})).unwrap();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), "job");
+    assert!(bot.work().unwrap());
+    assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), "reply");
+    jobs.join().unwrap();
+    delivery.join().unwrap();
 }

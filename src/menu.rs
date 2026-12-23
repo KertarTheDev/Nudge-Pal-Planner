@@ -58,6 +58,10 @@ fn item(a: &Files, key: &str) -> Result<Page> {
         "cadence",
         "target_frequency",
         "work_date",
+        "allocation",
+        "start",
+        "end",
+        "repeats",
         "remind",
     ] {
         if !r.f(k).is_empty() {
@@ -66,6 +70,25 @@ fn item(a: &Files, key: &str) -> Result<Page> {
     }
     let mut keys = Vec::new();
     let pair = |label: &str, cmd: String| (label.into(), guard(a, &cmd));
+    if r.active() && id.starts_with("C-") && r.f("start").is_empty() {
+        for line in r
+            .raw
+            .lines()
+            .filter_map(|s| s.trim().strip_prefix("- occurrence_"))
+        {
+            if let Some((date, value)) = line.split_once(": ")
+                && let Ok(day) = NaiveDate::parse_from_str(date, "%Y%m%d")
+                && day >= clock(a)?.date_naive()
+            {
+                info += &format!("\n{day} {value}");
+            }
+        }
+        keys.push(vec![
+            pair("Flexible work", format!(":ask flex {id}")),
+            pair("Awaiting time", format!(":ask pending {id}")),
+        ]);
+        keys.push(vec![pair("Set one date", format!(":ask occurrence {id}"))]);
+    }
     if r.active() && matches!(id.split('-').next(), Some("T" | "A" | "R")) {
         let history = activity::history(a);
         let state = history.get(key);
@@ -274,6 +297,10 @@ fn answer(path: &Path, field: &str, text: &str) -> Result<String> {
             minutes(n, target)
         }
         "place" if !text.contains([' ', ';']) => Ok(format!(":duration place {text}")),
+        "flex" | "pending" => Ok(format!(
+            "/propose-calendar {target} allocation {kind} {text}"
+        )),
+        "occurrence" => Ok(format!("/propose-calendar {target} occurrence {text}")),
         "due" => Ok(format!("/edit {target} due {text}")),
         "remaining" => Ok(format!(
             "/edit {target} remaining_min {}",
@@ -447,6 +474,15 @@ pub fn route(
             arg,
             match arg {
                 s if s.starts_with("due ") => "Enter YYYY-MM-DD or YYYY-MM-DD HH:MM.",
+                s if s.starts_with("flex ") => {
+                    "Send days and minutes per day, e.g. weekdays 180 or Mon/Wed 60."
+                }
+                s if s.starts_with("pending ") => {
+                    "Send possible days and total minutes including travel for one externally assigned session per week, e.g. weekends 75."
+                }
+                s if s.starts_with("occurrence ") => {
+                    "Send YYYY-MM-DD HH:MM-HH:MM including travel, or YYYY-MM-DD followed by remaining minutes for flexible work. Use 0 to skip or clear to remove the override."
+                }
                 "duration now" => "How many minutes do you have?",
                 "place" => "Enter a context label such as home or office.",
                 "zone" => "Enter a timezone such as Europe/London.",
@@ -472,7 +508,23 @@ pub fn route(
                 .filter_map(|l| l.trim_start_matches("[locked] ").split_whitespace().nth(1))
                 .find(|key| key.contains('@') && activity::base(key) == arg)
                 .unwrap_or(arg);
-            Some(item(&a, key)?)
+            let (mut info, mut keys) = item(&a, key)?;
+            if arg.starts_with("C-")
+                && let Some(suggestion) = planning::suggested_allocation(path, &a, arg)
+            {
+                info += &format!("\nProposed pattern: {suggestion}");
+                keys.insert(
+                    0,
+                    vec![(
+                        "Review estimate".into(),
+                        guard(
+                            &a,
+                            &format!("/propose-calendar {arg} allocation {suggestion}"),
+                        ),
+                    )],
+                );
+            }
+            Some((info, keys))
         }
         ":list" => Some(list(&read(path)?, arg)?),
         ":priority" => {

@@ -151,16 +151,26 @@ fn block(line: &str) -> Option<(usize, usize, &str)> {
 impl Timeline {
     pub fn build(a: &Files, advice: &planning::Advice) -> Result<Self> {
         let first = clock(a)?.date_naive();
-        let days = schedule::simulate(a, advice)?;
+        let allocation = schedule::simulate(a, advice)?;
+        let mut days = Vec::with_capacity(30);
+        let mut held = [0; 5];
         let mut summary = planning::outlook(a, first)?;
-        let mut alerts = Vec::new();
+        let mut alerts = calendar::warnings(a, advice, first);
         let mut placed = HashMap::new();
         let mut assigned = HashMap::<&str, usize>::new();
         let history = activity::history(a);
         let mut totals = [0; 5];
+        for (i, day) in allocation.into_iter().enumerate() {
+            totals[i / 7] += day.flexible;
+            held[i / 7] += day.pending;
+            days.push(day.text);
+        }
         for (i, text) in days.iter().enumerate() {
             for line in text.lines() {
-                if line.ends_with("sessions outstanding") || line.starts_with("Fixed conflict") {
+                if line.starts_with("Calendar shortfall:")
+                    || line.ends_with("sessions outstanding")
+                    || line.starts_with("Fixed conflict")
+                {
                     alerts.push(format!("{} {line}", first + Duration::days(i as i64)));
                 }
                 if let Some((s, e, id)) = block(line)
@@ -184,8 +194,9 @@ impl Timeline {
         }
         for (i, mins) in totals.iter().enumerate() {
             summary += &format!(
-                "From {}: {mins} allocated work min\n",
-                first + Duration::days((7 * i) as i64)
+                "From {}: {mins} allocated work min, {} pending min\n",
+                first + Duration::days((7 * i) as i64),
+                held[i]
             );
         }
         for r in rows(a)
@@ -488,6 +499,11 @@ impl Timeline {
             }
             _ => return fail("Unknown plan view"),
         };
+        if let Some(issue) = self.alerts.iter().find(|s| s.starts_with("Calendar:"))
+            && matches!(cmd, "/now" | "/hour")
+        {
+            result += &format!("\n{issue}");
+        }
         if !self.alerts.is_empty() && !matches!(cmd, "/now" | "/hour") {
             result += &format!(
                 "\n{} planning risk(s). See /outlook.\n{}",

@@ -216,9 +216,18 @@ pub fn span(a: &Files, arg: &str) -> Result<(NaiveDate, i64)> {
     Ok((first, days))
 }
 pub fn guided(a: &mut Files, arg: &str, save: bool, advice: &Advice) -> Result<String> {
-    Ok(compute(a, arg, save, advice, false)?.join("\n\n"))
+    Ok(compute(a, arg, save, advice, false)?
+        .into_iter()
+        .map(|day| day.text)
+        .collect::<Vec<_>>()
+        .join("\n\n"))
 }
-pub fn simulate(a: &Files, advice: &Advice) -> Result<Vec<String>> {
+pub struct DayPlan {
+    pub text: String,
+    pub flexible: usize,
+    pub pending: usize,
+}
+pub fn simulate(a: &Files, advice: &Advice) -> Result<Vec<DayPlan>> {
     compute(&mut a.clone(), "today 30", false, advice, true)
 }
 fn compute(
@@ -227,7 +236,7 @@ fn compute(
     save: bool,
     advice: &Advice,
     rolling: bool,
-) -> Result<Vec<String>> {
+) -> Result<Vec<DayPlan>> {
     let (first, days) = span(a, arg)?;
     let now = clock(a)?;
     let today = now.date_naive();
@@ -454,6 +463,7 @@ fn compute(
             served.insert(r.id, day);
         }
     }
+    let mut held = std::collections::HashSet::new();
     let mut caught = false;
     for i in 0..days {
         let d = first
@@ -579,6 +589,7 @@ fn compute(
         let energy_by_period = ["Morning", "Afternoon", "Evening"]
             .map(|period| constraints::energy(field(profile, period)));
         let mut used = 0;
+        let (mut flexible, mut pending) = (0, 0);
         // Reorder only independent discretionary work. Dependency and deadline
         // order is protected. Rotate by previous service, then by group load.
         let mut candidates = all.clone();
@@ -618,14 +629,45 @@ fn compute(
                 *r = slots.next().unwrap();
             }
         }
-        for (&r, occurrence) in candidates.iter().flat_map(|r| {
-            let times = if r.id.starts_with("A-") || r.id.starts_with("R-") {
-                daily_count(*r)
-            } else {
-                1
-            };
-            (1..=times).map(move |n| (r, n))
+        // Protect running work and urgent recovery, then fit calendar effort
+        // before the rest of the discretionary queue.
+        let split = candidates
+            .iter()
+            .position(|r| {
+                r.active()
+                    && matches!(r.id.split('-').next(), Some("T" | "R" | "A"))
+                    && active != Some(r.id)
+                    && priority[r.id] > 3
+            })
+            .unwrap_or(candidates.len());
+        let mut calendar_day = calendar::Day {
+            date: d,
+            all: &all,
+            advice,
+            changes: &changes,
+            transition,
+            held: &mut held,
+        };
+        let ordered = candidates[..split]
+            .iter()
+            .map(Some)
+            .chain([None])
+            .chain(candidates[split..].iter().map(Some));
+        for (candidate, occurrence) in ordered.flat_map(|candidate| {
+            let times = candidate.map_or(1, |r| {
+                if r.id.starts_with("A-") || r.id.starts_with("R-") {
+                    daily_count(*r)
+                } else {
+                    1
+                }
+            });
+            (1..=times).map(move |n| (candidate, n))
         }) {
+            let Some(&r) = candidate else {
+                (flexible, pending) =
+                    calendar_day.place(&mut free, &mut budget, &mut blocks, &mut risks);
+                continue;
+            };
             let repeated = r.id.starts_with("R-") || r.id.starts_with("A-");
             if !repeated && !r.id.starts_with("T-") || !r.active() {
                 continue;
@@ -1030,7 +1072,7 @@ fn compute(
             }
             occupied[s..e].fill(true)
         }
-        if used + buffer > capacity {
+        if used + flexible + pending + buffer > capacity {
             return fail("Insufficient capacity");
         }
         if risks.iter().any(|s| {
@@ -1074,13 +1116,22 @@ fn compute(
                 !line.starts_with("P3 overflow") && !line.starts_with("P2 overflow")
             });
         }
+        let calendar = if flexible + pending > 0 {
+            format!(" · {flexible} flexible calendar min · {pending} pending min")
+        } else {
+            String::new()
+        };
         let text = format!(
-            "# {d}\n{used} focus minutes · {buffer} min buffer\n{}\n{}",
+            "# {d}\n{used} focus minutes · {buffer} min buffer{calendar}\n{}\n{}",
             blocks.join("\n"),
             risks.join("\n")
         );
         changed.insert(format!("schedule/{d}.md"), text.clone());
-        output.push(text)
+        output.push(DayPlan {
+            text,
+            flexible,
+            pending,
+        })
     }
     if save {
         a.extend(changed);
@@ -1094,7 +1145,7 @@ fn compute(
     Ok(output)
 }
 
-fn exception(r: Row, d: NaiveDate) -> Option<bool> {
+pub(crate) fn exception(r: Row, d: NaiveDate) -> Option<bool> {
     if r.f("except").split(',').any(|x| x.trim().parse() == Ok(d)) {
         return Some(false);
     }
@@ -1111,8 +1162,23 @@ fn exception(r: Row, d: NaiveDate) -> Option<bool> {
     None
 }
 
+pub fn valid_event_time(r: Row) -> bool {
+    let Some(s) = minute(r.f("start")) else {
+        return false;
+    };
+    match r.f("end") {
+        "" | "24:00" => true,
+        end => minute(end).is_some_and(|e| s != e),
+    }
+}
 pub(crate) fn events(r: Row, d: NaiveDate) -> Result<Vec<(usize, usize)>> {
     let mut ranges = vec![];
+    if r.f("start").is_empty() {
+        return Ok(window(calendar::assigned(r, d)).into_iter().collect());
+    }
+    if !valid_event_time(r) {
+        return Ok(ranges);
+    }
     let today = occurs(r, d);
     let yesterday = occurs(r, d.pred_opt().ok_or("Date outside supported range")?);
     if !today && !yesterday {
@@ -1145,7 +1211,7 @@ fn fits(ranges: &[Window], start: usize, duration: usize) -> bool {
 }
 
 // Ranges in one record are alternatives. A project and its members must all fit.
-fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Window>> {
+pub(crate) fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Window>> {
     let project = item.f("project");
     let parent = if project.is_empty() {
         None

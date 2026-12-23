@@ -111,3 +111,15 @@ persist an unconfirmed proposal as the live forecast. Keep explicit tracking,
 postponement and completion decisions in Markdown. Time alone is never proof
 of completion. Use the same service for text and buttons. Bind action buttons
 to account, revision, item and workspace version. Refresh expired menus.
+
+## Untimed commitments
+
+Keep previews available with unresolved start times. Flag incomplete or
+malformed hours. Absent a usable rule, do not invent a reservation. Accept
+validated provisional model advice for active untimed calendar entries.
+Persist confirmed patterns and dated exceptions via the existing edit tool.
+Allocate movable minutes per eligible date, subject to availability and
+capacity. Hold one contiguous opening per pending calendar week, with no
+invented start or notification. Replace that allowance with the confirmed
+interval for the week. Count flexible effort and pending capacity separately.
+Wake Telegram request and delivery workers after durable queue writes.

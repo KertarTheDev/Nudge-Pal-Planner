@@ -43,3 +43,17 @@ and keep backups. Do not rely on the alpha for safety-critical reminders.
   placements and draft alternatives are hints, with no guarantee of an
   optimal or starvation-free allocation. Check estimates against tracked
   sessions and repeated deferrals. A passed slot is never completion.
+
+## Alpha.6 calendar and Telegram
+
+- Measure actual tap-to-reply latency over the deployed proxy. Local signals
+  wake workers on queue writes. Fallback timers allow retries and recovery.
+  Simulated accounts cannot measure network or client latency.
+- Flexible estimates require explicit progress updates. Externally assigned
+  holds cover one session per Monday-Sunday week. Dated overrides use local
+  time within one date. Check clock transitions, rescheduling across week
+  boundaries, competing openings and profile rules that reserve the same
+  time as flexible calendar work. No automatic organizer integration.
+- Review model suggestions before saving. Verify on-device scheduling and
+  ambiguous event handling with the local server. Unresolved entries can
+  make provisional free time optimistic.

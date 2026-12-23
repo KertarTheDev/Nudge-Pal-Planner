@@ -1075,3 +1075,146 @@ fn telegram_local_pages_and_captures() {
         send("/cancel");
     }
 }
+
+#[test]
+fn untimed_calendar_is_recoverable_and_model_hints_are_provisional() {
+    let (_temp, mut a) = live_sample();
+    go(
+        &mut a,
+        "/add C Studio session | date=2023-01-07 | repeats=organizer sets a weekend time",
+    );
+    go(
+        &mut a,
+        "/add C Archive shift | date=2023-01-09 | repeats=weekdays flexible three hours daily",
+    );
+    go(&mut a, "/add T Renew permit | due=2022-01-01 | priority=P0");
+    let before = a.clone();
+    let first = clock(&a).unwrap().date_naive();
+    let mut advice = planning::Advice::default();
+    let live = rolling::Timeline::build(&a, &advice).unwrap();
+    assert!(
+        live.summary.contains("Studio session has no usable start")
+            && live.days[0].contains("Renew permit")
+    );
+    assert!(
+        live.view(&mut a, "/preview tomorrow", &advice)
+            .unwrap()
+            .contains("Calendar:")
+    );
+    let ids = rows(&a)
+        .into_iter()
+        .filter(|r| r.id.starts_with("C-"))
+        .map(|r| r.id.to_string())
+        .collect::<Vec<_>>();
+    let hints = json!({"focus":[],"adjust":[{"id":ids[0],"allocation":"invalid"},{"id":ids[1],"allocation":"flex weekdays 180"},{"id":"C-missing","allocation":"pending daily 1"}]});
+    advice.apply(&a, first, &hints.to_string()).unwrap();
+    assert_eq!(advice.calendar.len(), 1);
+    let live = rolling::Timeline::build(&a, &advice).unwrap();
+    assert!(live.week().contains("[provisional] Archive shift"));
+    assert!(live.summary.contains("Studio session has no usable start"));
+    assert_eq!(before, a);
+}
+#[test]
+fn pending_capacity_is_weekly_and_confirmed_time_replaces_it() {
+    use chrono::Datelike;
+    let (_t, mut a) = live_sample();
+    go(
+        &mut a,
+        "/add C Gallery visit | date=2020-01-04 | allocation=pending weekends 80",
+    );
+    let id = rows(&a)[0].id.to_string();
+    let advice = planning::Advice::default();
+    let next = rolling::Timeline::build(&a, &advice).unwrap();
+    let sat = next.first
+        + chrono::Duration::days(8 - next.first.weekday().number_from_monday() as i64 + 5);
+    let i = (sat - next.first).num_days() as usize;
+    assert!(next.summary.contains("80 pending min"));
+    let week = next.days[i..i + 2].join("\n");
+    assert_eq!(week.matches("Awaiting time:").count(), 1);
+    assert!(!week.contains(&format!("{id}@")));
+    let sun = sat + chrono::Duration::days(1);
+    go(&mut a, &format!("/edit {id} occurrence {sun} 12:00-13:20"));
+    assert!(command(&mut a, &format!("/edit {id} occurrence {sat} 09:00-10:30")).is_err());
+    let fixed = rolling::Timeline::build(&a, &advice).unwrap();
+    assert!(!fixed.days[i].contains("Awaiting time:"));
+    assert_eq!(fixed.days[i + 1].matches("12:00-13:20").count(), 1);
+    assert!(fixed.days[i + 7].contains("Awaiting time:"));
+    go(&mut a, &format!("/edit {id} occurrence {sun} clear"));
+    assert!(rolling::Timeline::build(&a, &advice).unwrap().days[i].contains("Awaiting time:"));
+}
+#[test]
+fn flexible_effort_fits_around_commitments_and_respects_single_date_changes() {
+    let (_t, mut a) = live_sample();
+    go(
+        &mut a,
+        "/add C Archive shift | allocation=flex daily 180 | available_windows=09:00-14:00",
+    );
+    let id = rows(&a)[0].id.to_string();
+    let day = clock(&a).unwrap().date_naive() + chrono::Duration::days(1);
+    go(
+        &mut a,
+        &format!("/add C Meeting | date={day} | start=10:00 | end=11:00"),
+    );
+    let advice = planning::Advice::default();
+    let original = rolling::Timeline::build(&a, &advice).unwrap();
+    assert!(original.summary.contains("1260 allocated work min"));
+    assert!(
+        original.days[1].contains("09:00-10:00") && original.days[1].contains("11:00-13:00"),
+        "{}",
+        original.days[1]
+    );
+    go(&mut a, &format!("/edit {id} occurrence {day} 45"));
+    let edited = rolling::Timeline::build(&a, &advice).unwrap();
+    assert!(edited.days[1].contains("09:00-09:45") && edited.days[2].contains("09:00-12:00"));
+    assert!(command(&mut a, &format!("/edit {id} occurrence {day} 17:00-12:30")).is_err());
+    go(&mut a, &format!("/edit {id} occurrence {day} 420"));
+    assert!(
+        rolling::Timeline::build(&a, &advice)
+            .unwrap()
+            .summary
+            .contains("Calendar shortfall")
+    );
+}
+
+#[test]
+fn calendar_buttons_confirm_and_undo_one_decision() {
+    let (tmp, mut data) = live_sample();
+    go(
+        &mut data,
+        "/add C Shared studio | repeats=one weekend session",
+    );
+    let id = rows(&data)[0].id.to_string();
+    let path = tmp.path();
+    let repo = Repo::open(path).unwrap();
+    repo.save(&repo.read().unwrap(), &data, "Fixture").unwrap();
+    let initial = repo.git(&["rev-parse", "HEAD"]).unwrap();
+    drop(repo);
+    let mut user = Session::default();
+    let mut n = 0;
+    let mut send = |input: &str| {
+        n += 1;
+        menu::route(&mut user, path, input, &format!("[tg:1:{n}]"), || Ok(true)).unwrap()
+    };
+    let (reply, _) = send("/preview tomorrow");
+    assert!(reply.contains("Shared studio"));
+    let (_, keys) = send(&format!(":item {id}"));
+    let cmd = keys
+        .iter()
+        .flatten()
+        .find(|(label, _)| label == "Awaiting time")
+        .unwrap();
+    send(&cmd.1);
+    assert!(send("weekends 70").0.contains("/confirm or /cancel"));
+    assert_eq!(Repo::open(path).unwrap().read().unwrap(), data);
+    send("/confirm");
+    let repo = Repo::open(path).unwrap();
+    assert_eq!(repo.git(&["rev-parse", "HEAD^"]).unwrap(), initial);
+    assert_eq!(
+        rows(&repo.read().unwrap())[0].f("allocation"),
+        "pending weekends 70"
+    );
+    drop(repo);
+    send("/undo");
+    send("/confirm");
+    assert_eq!(Repo::open(path).unwrap().read().unwrap(), data);
+}

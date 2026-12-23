@@ -45,3 +45,15 @@ a replacement. Never mark displaced work completed. Report endangered deadlines.
 Use edit with field tracking and the item or occurrence ID only on an explicit
 request to start, pause, resume or extend a timer. The value is start, pause,
 resume or extend. Extend adds 15 minutes. Elapsed time never proves completion.
+
+For a calendar item with no start, ask for the missing duration, frequency or
+who chooses its time. Never invent a fixed start. Use edit field allocation
+with value "flex weekdays 180" for 180 minutes per weekday that can move
+or "pending weekends 75" for one 75-minute session per week assigned by
+someone else. Days may also be daily or Mon/Wed. Include agreed travel.
+Confirm estimates before saving. Keep the original recurrence prose.
+Use edit field occurrence on the same calendar ID to override a single
+date. Use "YYYY-MM-DD HH:MM-HH:MM" for the confirmed interval including
+travel, "YYYY-MM-DD 120" for remaining flexible minutes on one date,
+"YYYY-MM-DD 0" to skip, or "YYYY-MM-DD clear" to remove an override.
+Do not duplicate the event. A pending allowance never establishes a time.

@@ -127,6 +127,48 @@ Messages and requested results, including button titles, are visible to
 Telegram. The model runs on the configured endpoint. Retrieved context,
 tool transcripts and drafts stay out of chat.
 
+## Flexible calendar entries
+
+Select **My tasks > Calendar** and tap an untimed event. A missing start no
+longer prevents planning. When a record lacks enough information, the planner
+flags it and continues without reserving recurring time for that record.
+Check **Planning > Conflicts** for the full list before relying on free time.
+
+An approved model can suggest patterns from recurrence text and notes.
+Provisional suggestions affect the forecast and can expire. Use **Review
+estimate** if offered, then Confirm to save a matching pattern. Otherwise
+select the timing type and enter the days and minutes.
+
+| Button | Example input | Effect |
+| --- | --- | --- |
+| Flexible work | weekdays 180 | Fit three hours on each weekday around commitments and urgent recovery. Split across openings if needed. |
+| Awaiting time | weekends 75 | Keep one 75-minute opening free per Monday-Sunday week on a possible day. No fixed appointment until confirmed. |
+| Set one date | 2030-05-04 10:00-11:15 | Replace that week's pending allowance with an actual interval including travel. |
+| Set one date | 2030-05-06 45 | Change remaining flexible work to 45 minutes for this date only. |
+
+Use daily, weekdays, weekends or slash-separated days such as Mon/Wed.
+An externally assigned appointment can still conflict with other commitments.
+Check the revised plan. A date followed by 0 skips the flexible day or pending
+week. To change the assigned day, enter the old date followed by clear, then
+set the new date. These edits leave the original recurrence prose intact.
+Elapsed time alone never reduces a flexible work estimate. Set remaining
+minutes explicitly after working. Check any overlap with profile reservations.
+
+Terminal examples use the existing calendar ID in place of ID.
+
+```text
+/edit ID allocation flex weekdays 180
+/edit ID occurrence 2030-05-06 45
+```
+
+For a different entry where the organizer chooses the weekly time, use
+
+```text
+/edit ID allocation pending weekends 75
+/edit ID occurrence 2030-05-04 10:00-11:15
+/edit ID occurrence 2030-05-04 clear
+```
+
 ## Optional activity tracking
 
 Choose Start on an item. Pause stops its clock. Resume continues it.
@@ -446,7 +488,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2, alpha.3 and alpha.4 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 through alpha.5 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.

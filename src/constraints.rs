@@ -28,6 +28,9 @@ fn day_mask(s: &str) -> Option<u8> {
             .try_fold(0u8, |mask, name| Some(mask | (1 << day_index(name)?))),
     }
 }
+pub fn valid_days(days: &str) -> bool {
+    day_mask(days).is_some()
+}
 pub fn applies(days: &str, d: NaiveDate) -> bool {
     day_mask(days).is_some_and(|mask| mask & (1 << d.weekday().num_days_from_monday()) != 0)
 }
