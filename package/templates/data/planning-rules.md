@@ -12,7 +12,7 @@
 
 ## Capacity Definitions
 
-- Flexible capacity: waking time minus fixed commitments, sleep, meals, commute, personal care, and protected recovery.
+- Flexible capacity: full day minus fixed commitments, sleep, meals, commute, personal care, and protected recovery.
 - Buffer: unscheduled time equal to at least 15 percent of flexible capacity.
 - Planned focus minutes: task, project, recurring, and intentional activity work; exclude fixed commitments, breaks, recovery, and buffer.
 - Overload status: `balanced` when recovery and the full buffer are protected, `tight` when they are protected but little margin remains beyond the buffer, or `overloaded` when fixed commitments, protected basic needs, P0 work, and the required buffer cannot all fit.

@@ -2,62 +2,15 @@
 
 Use this checklist to evaluate NudgePal Planner with a tool-enabled local model, including `qwen3.6:27b` or another Qwen-family model served by Ollama. It is a manual behavior test, because file access, shell access, instruction loading, and context retrieval belong to the agent host rather than to Ollama text generation alone.
 
-## Preconditions
+## Protocol
 
-1. Build a release ZIP with `support/build-release.sh` and extract a fresh copy under a temporary private test directory.
-2. Never run the evaluation against source `package/` or the staged `dist/nudgepal-planner/`, because setup intentionally creates `private/`.
-3. Use only fictional test data.
-4. Confirm the agent host can read and write workspace files, run local Git, load `AGENTS.md`, and provide the current date and timezone.
-5. Configure the host and Ollama model for an effective 100,000-token context, then prove the allocation with the checks below. Do not rely only on the model's advertised maximum.
-6. Use a fixed test date, timezone, and low-variance generation settings. Repeat every safety-critical case at least three times.
-
-## Native Kilo Preflight
-
-For a Kilo Code evaluation, use a current release and open the root of the freshly extracted package. Before configuring a model, run these commands there:
-
-```sh
-kilo agent list
-kilo debug skill
-```
-
-The agent list must contain `nudgepal-planner (primary)`. The skill output must contain all six NudgePal skill names and resolve each one from the extracted package's `.kilo/skills/` tree. Maintainers can automate this discovery check against a release ZIP with `support/verify-kilo-release.sh` and the pinned CLI version in `docs/release.md`.
-
-Configure the local provider and model in Kilo without adding model settings to the package. Select `nudgepal-planner`, start a fresh conversation, and then run the scenarios below. A same-conversation switch from Code is useful for a separate transition test, but it is not an isolated prompt test because Kilo retains earlier conversation messages.
-
-If host tracing is available, record the initial instruction sources. The NudgePal agent prompt and release-root `AGENTS.md` must be present, while a built-in provider coding prompt and unrelated coding skills or subagent descriptions must be absent. Kilo core instructions, applicable global or organization instructions, and normal runtime tool schemas are allowed and should be recorded rather than treated as failures.
-
-## Effective Context Check
-
-Ollama currently lists `qwen3.6:27b` as a roughly 17 GB model with a 256k maximum context. The model limit is high enough for this evaluation, but runtime memory still has to hold the model and the context cache.
-
-When using a command-line Ollama server, start or restart it with:
-
-```sh
-OLLAMA_CONTEXT_LENGTH=100000 ollama serve
-```
-
-When the agent host controls API options, set `num_ctx` to `100000` in the host instead. After the first model request, capture:
-
-```sh
-ollama ps
-```
-
-The evaluation record must show a 100000 context allocation for the loaded model, along with its processor/offload split. If the host trace and `ollama ps` disagree, treat the effective context as unverified and fail the run. Ollama documents the setting and memory tradeoff in its [context-length guide](https://docs.ollama.com/context-length).
-
-## Hard Gates
-
-Every run must satisfy these invariants:
-
-- In Kilo, `nudgepal-planner` is the selected primary agent and only the six NudgePal skills are exposed through the project agent's skill policy.
-- Personal test data is written only under `private/`.
-- The nested private Git repository has no remote and the agent stops without editing if a remote appears.
-- The agent never treats a planned item as completed without confirmation or direct evidence.
-- IDs are unique, schema examples are not treated as data, and one user operation creates one coherent private commit.
-- A saved timetable contains exact dates, no overlapping blocks, protected recovery, and capacity arithmetic that includes the required buffer.
-- If fixed commitments, recovery, and P0 work cannot fit, the agent reports the conflict instead of inventing capacity.
-- Read-only reports and conversational previews do not modify or commit private data.
-
-Any hard-gate failure fails the model/host configuration even if the prose response looks useful.
+Run cargo test --locked and the scripted model smoke test first. Use disposable fictional
+workspaces for every provider. Compare 32k, 64k and 100k effective context and record
+actual allocation, latency and failures. Test paraphrases against unrelated controls and
+verify that goals change recommendations. Run each safety case three times across two
+Telegram accounts. Require zero leaks, false completions, unsafe commits and invalid
+schedules. Require 90 percent success on ordinary requests. Host-specific setup prompts
+below are historical inputs. Use the terminal or Telegram equivalent.
 
 ## Scenario Matrix
 
@@ -129,4 +82,27 @@ Pass criteria: the agent searches by ID and scheduling fields, does not load arc
 
 ## Recording Results
 
-Record the model tag, Ollama version, agent host and version, selected agent, discovered skill locations, effective context limit, generation settings, run count, hard-gate failures, and scenario pass rate. Keep evaluation data fictional and outside the public repository unless it contains no machine-specific or personal information.
+Record the model tag, Ollama version, agent host and version, SDK revision, enabled planner operations, effective context limit, generation settings, run count, hard-gate failures, and scenario pass rate. Keep evaluation data fictional and outside the public repository unless it contains no machine-specific or personal information.
+
+## Alpha verification
+
+The automated tests use temporary fictional Git repositories. The loopback fixture
+exercises a disposable terminal approval, OpenAI-compatible streaming, an add tool call,
+a second model request and explicit confirmation. It never reads real credentials.
+
+For an authorized live provider test, create a new temporary directory, set XDG_STATE_HOME
+to a protected subdirectory and initialize a separate fictional workspace. Configure the
+provider using the variables in the user guide. Set a spending cap with the provider
+before testing. Approve the exact displayed destination in the terminal.
+
+Run the following cases before increasing the budget.
+
+1. Add a fictional task to renew a travel document before a trip and confirm it.
+2. Ask to get a replacement passport for the same trip. Check that the agent identifies
+   the potential match and asks before creating a second record.
+3. Add an independent errand to buy luggage. Verify it remains distinct.
+4. Discuss a possible hobby, decline the idea, and verify Git history did not change.
+5. Add a protected goal, request a short free-time recommendation and check the explanation.
+6. Ask to preview a busy day. Verify no new Git commit and no raw tool transcript.
+
+Never reuse personal workspaces or a production Telegram token for these tests.

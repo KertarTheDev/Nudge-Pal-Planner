@@ -1,0 +1,421 @@
+use super::*;
+pub const TYPES: [(&str, &str); 10] = [
+    ("T", "tasks"),
+    ("C", "calendar"),
+    ("R", "recurring"),
+    ("A", "activities"),
+    ("I", "inbox"),
+    ("PRJ", "projects"),
+    ("G", "goals"),
+    ("S", "someday"),
+    ("F", "feedback"),
+    ("M", "preferences"),
+];
+pub fn field<'a>(s: &'a str, k: &str) -> &'a str {
+    s.lines()
+        .filter_map(|l| l.trim().strip_prefix("- ")?.split_once(':'))
+        .find(|(key, _)| key.eq_ignore_ascii_case(k))
+        .map(|(_, v)| v.trim())
+        .unwrap_or("")
+}
+pub fn set(s: &str, k: &str, v: &str) -> String {
+    let mut out = String::new();
+    let mut seen = false;
+    for l in s.split_inclusive('\n') {
+        if l.trim()
+            .strip_prefix("- ")
+            .and_then(|x| x.split_once(':'))
+            .is_some_and(|(x, _)| x.eq_ignore_ascii_case(k))
+        {
+            out += &format!("- {k}: {v}\n");
+            seen = true
+        } else {
+            out += l
+        }
+    }
+    if !seen {
+        out += &format!("\n- {k}: {v}\n")
+    }
+    out
+}
+#[derive(Clone, Copy)]
+pub struct Row<'a> {
+    pub key: &'a str,
+    pub id: &'a str,
+    pub title: &'a str,
+    pub raw: &'a str,
+}
+impl<'a> Row<'a> {
+    pub fn f(&self, k: &str) -> &'a str {
+        let value = field(self.raw, k);
+        match k {
+            "preferred_windows" if value.is_empty() => field(self.raw, "preferred_window"),
+            "work_date" if value.is_empty() => field(self.raw, "do_on"),
+            _ => value,
+        }
+    }
+    pub fn active(&self) -> bool {
+        matches!(self.f("status"), "active" | "")
+    }
+    pub fn minutes(&self) -> usize {
+        self.f("remaining_min")
+            .parse()
+            .or_else(|_| self.f("estimate_min").parse())
+            .or_else(|_| self.f("min_duration").parse())
+            .unwrap_or(30)
+    }
+}
+pub fn rows(a: &Files) -> Vec<Row<'_>> {
+    let mut out = vec![];
+    for (k, s) in a {
+        if !k.starts_with("data/") || k.ends_with("/completed.md") {
+            continue;
+        }
+        if let Some((_, body)) = s.split_once("## Records") {
+            for raw in body.split("\n### ").skip(1) {
+                if let Some((id, title)) = raw.lines().next().and_then(|x| x.split_once(" - "))
+                    && !id.contains("YYYY")
+                {
+                    out.push(Row {
+                        key: k,
+                        id,
+                        title,
+                        raw,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+fn words(t: &str) -> Vec<String> {
+    t.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !matches!(*w, "the" | "my" | "to" | "for"))
+        .map(String::from)
+        .collect()
+}
+pub fn search(a: &Files, q: &str) -> Result<String> {
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.execute_batch("create virtual table idx using fts5(body,tokenize='porter unicode61')")?;
+    for r in rows(a) {
+        db.execute("insert into idx values(?)", [r.raw])?;
+    }
+    let query = words(q).join(" OR ");
+    if query.is_empty() {
+        return Ok(String::new());
+    }
+    let mut stmt = db.prepare("select body from idx where idx match ? order by rank limit 12")?;
+    let items = stmt
+        .query_map([query], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(items.join("\n").chars().take(12000).collect())
+}
+pub fn edit(a: &mut Files, id: &str, k: &str, v: &str) -> Result<()> {
+    if !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || k.is_empty()
+        || v.contains(['\r', '\n'])
+    {
+        return fail("Bad field");
+    }
+    let all = rows(a);
+    let mut found = all.iter().filter(|r| r.id == id);
+    let r = found.next().ok_or("Unknown ID")?;
+    if found.next().is_some() {
+        return fail("Ambiguous ID");
+    }
+    let key = r.key.to_string();
+    let new = if k == "check" {
+        let target = format!("- [ ] {v}");
+        if !r.raw.lines().any(|l| l.trim() == target) {
+            return fail("Unknown checklist entry");
+        }
+        r.raw.replacen(&target, &format!("- [x] {v}"), 1)
+    } else {
+        set(r.raw, k, v)
+    };
+    let text = a[&key].replacen(&format!("\n### {}", r.raw), &format!("\n### {new}"), 1);
+    a.insert(key, text);
+    Ok(())
+}
+pub fn add(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
+    let mut parts = arg.split('|').map(str::trim);
+    let (ty, title) = parts
+        .next()
+        .unwrap()
+        .split_once(' ')
+        .ok_or("Use /add T title")?;
+    let name = TYPES.iter().find(|x| x.0 == ty).ok_or("Unknown type")?.1;
+    if title.trim().is_empty() || arg.contains(['\n', '\r']) {
+        return fail("Invalid title");
+    }
+    let prefix = format!("{ty}-{}-", d.format("%Y%m%d"));
+
+    let all = rows(a);
+    let n = all
+        .iter()
+        .filter_map(|r| r.id.strip_prefix(&prefix)?.parse::<usize>().ok())
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or("ID overflow")?;
+    let id = format!("{prefix}{n:03}");
+    let mut record = format!(
+        "{id} - {title}\n- status: {}\n- priority: P2\n",
+        if matches!(ty, "I" | "S") {
+            "inbox"
+        } else {
+            "active"
+        }
+    );
+    for attr in parts {
+        let (k, v) = attr.split_once('=').ok_or("Use field=value")?;
+        if !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || k.is_empty()
+            || k.eq_ignore_ascii_case("status")
+        {
+            return fail("Invalid field");
+        }
+        if k == "checklist" {
+            for item in v.split(';') {
+                record += &format!("  - [ ] {}\n", item.trim())
+            }
+        } else {
+            record = set(&record, k, v)
+        }
+    }
+    if let Some(r) = all.iter().find(|r| {
+        r.id.starts_with(&format!("{ty}-"))
+            && !matches!(r.f("status"), "done" | "dropped")
+            && r.title.trim().eq_ignore_ascii_case(title.trim())
+            && ["due", "date", "project", "start", "cadence"]
+                .iter()
+                .all(|k| r.f(k) == field(&record, k))
+    }) {
+        return Ok(format!("Existing {} {}", r.id, r.title));
+    }
+    let dest = a
+        .entry(format!("data/{name}.md"))
+        .or_insert_with(|| format!("# {name}\n\n## Records\n"));
+    if !dest.contains("## Records") {
+        return fail("Missing Records heading");
+    }
+    dest.push_str(&format!("\n### {record}\n"));
+    Ok(format!("Added {id} {title}"))
+}
+pub fn done(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
+    let (key, actual) = arg.split_once(' ').unwrap_or((arg, ""));
+    let id = key.split('@').next().unwrap();
+    let all = rows(a);
+    let r = all.iter().find(|x| x.id == id).ok_or("Unknown ID")?;
+    if !r.active() {
+        return fail("Item is not active");
+    }
+    let title = r.title.to_owned();
+    let related: Vec<_> = all
+        .iter()
+        .filter(|t| t.f("next_action_id") == id || t.f("project") == id && t.id.starts_with("R-"))
+        .map(|r| r.id.to_owned())
+        .collect();
+    if id.starts_with("R-") || id.starts_with("A-") {
+        let (_, occ) = key
+            .split_once('@')
+            .ok_or("Specify occurrence ID@YYYY-MM-DD-01")?;
+        let day: NaiveDate = occ.get(..10).ok_or("Bad occurrence")?.parse()?;
+        if occ.get(10..) != Some("-01") || day > d {
+            return fail("Invalid occurrence");
+        }
+        if a.get("data/completed.md")
+            .is_some_and(|x| x.contains(&format!(" - {key} - ")))
+        {
+            return fail("Already done");
+        }
+        let next = schedule::next(r.f("cadence"), day);
+        edit(a, id, "last_done", &d.to_string())?;
+        if let Some(next) = next {
+            edit(a, id, "next_due", &next.to_string())?
+        }
+    } else {
+        if !matches!(id.split('-').next(), Some("PRJ" | "T" | "G"))
+            || id != key
+            || r.raw.contains("- [ ]")
+        {
+            return fail("Check required components first");
+        }
+        edit(a, id, "status", "done")?;
+        for x in related {
+            if x.starts_with("R-") {
+                edit(a, &x, "status", "blocked")?
+            } else {
+                edit(a, &x, "next_action_id", "")?
+            }
+        }
+    }
+    let log = a.entry("data/completed.md".into()).or_default();
+    log.push_str(&format!("\n### {d} - {key} - {title}\n"));
+    if !actual.is_empty() {
+        log.push_str(&format!("- actual_min: {}\n", actual.parse::<u32>()?))
+    }
+    for (path, text) in a.iter_mut().filter(|(p, _)| p.starts_with("schedule/")) {
+        let _ = path;
+        *text = text
+            .split_inclusive('\n')
+            .map(|l| {
+                if l.split_whitespace().any(|w| w == key) && !l.starts_with("[done]") {
+                    format!("[done] {l}")
+                } else {
+                    l.into()
+                }
+            })
+            .collect();
+    }
+    Ok(format!("Completed {title}"))
+}
+pub fn clock(a: &Files) -> Result<chrono::DateTime<chrono_tz::Tz>> {
+    let tz = field(
+        a.get("data/profile.md").map_or("", String::as_str),
+        "Timezone",
+    );
+    Ok(chrono::Utc::now().with_timezone(&if tz.is_empty() {
+        chrono_tz::UTC
+    } else {
+        tz.parse()?
+    }))
+}
+
+// Optional loopback-only semantic candidate ranking. Never merge on this score.
+pub fn similar(a: &Files, query: &str) -> Result<String> {
+    let Ok(model) = env::var("NUDGEPAL_EMBED_MODEL") else {
+        return Ok(String::new());
+    };
+    let mut scores = Vec::new();
+    let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .new_agent();
+    for chunk in rows(a).chunks(64) {
+        let input: Vec<_> = std::iter::once(query)
+            .chain(chunk.iter().map(|r| r.title))
+            .collect();
+        let response: Value = agent
+            .post("http://127.0.0.1:11434/api/embed")
+            .send_json(json!({"input":input,"model":model}))?
+            .body_mut()
+            .read_json()?;
+        let vecs: Vec<Vec<f32>> = serde_json::from_value(response["embeddings"].clone())?;
+        if vecs.len() != input.len() {
+            return fail("Incomplete embedding response");
+        }
+        for (r, v) in chunk.iter().zip(vecs.iter().skip(1)) {
+            let score: f32 = vecs[0].iter().zip(v).map(|(x, y)| x * y).sum();
+            scores.push((score, r.raw));
+        }
+    }
+    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Ok(scores
+        .into_iter()
+        .take(6)
+        .map(|(_, s)| s)
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+pub fn review(a: &Files, month: Option<&str>) -> Result<String> {
+    let now = clock(a)?.date_naive();
+    if let Some(m) = month {
+        format!("{m}-01").parse::<NaiveDate>()?;
+    }
+    let mut lines =
+        vec![month.map_or_else(|| "Weekly review".into(), |m| format!("Monthly focus {m}"))];
+    let all = rows(a);
+    let history = a.get("data/completed.md").map_or("", String::as_str);
+    let mut samples = std::collections::BTreeMap::<String, Vec<u32>>::new();
+    let mut finished = 0;
+    for entry in history.split("\n### ").skip(1) {
+        let Some((heading, _)) = entry.split_once('\n') else {
+            continue;
+        };
+        let Some(day) = heading
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse::<NaiveDate>().ok())
+        else {
+            continue;
+        };
+        if month.map_or((0..7).contains(&(now - day).num_days()), |m| {
+            heading.starts_with(m)
+        }) {
+            finished += 1
+        }
+        if let Some(title) = heading.splitn(3, " - ").nth(2)
+            && let Ok(n) = field(entry, "actual_min").parse()
+        {
+            samples.entry(title.to_lowercase()).or_default().push(n)
+        }
+    }
+    lines.push(format!("{finished} recorded completions"));
+    for r in &all {
+        if r.f("status") == "done" || r.f("status") == "dropped" {
+            continue;
+        }
+        if r.id.starts_with("I-") {
+            lines.push(format!("Clarify {}", r.title));
+            continue;
+        }
+        if r.f("status") == "blocked" {
+            lines.push(format!("Waiting: {} {}", r.title, r.f("blocked_by")));
+            continue;
+        }
+        if r.id.starts_with("G-") {
+            lines.push(format!("Goal: {}", r.title))
+        }
+        if r.id.starts_with("PRJ-") {
+            let action = all
+                .iter()
+                .find(|t| t.id == r.f("next_action_id") && t.active())
+                .map_or("needs a next action", |t| t.title);
+            lines.push(format!("{} - {action}", r.title))
+        }
+        for date in [r.f("due"), r.f("deadline"), r.f("next_due"), r.f("date")] {
+            if !date.is_empty() && month.is_none_or(|m| date.starts_with(m)) {
+                lines.push(format!("{date} {}", r.title))
+            }
+        }
+        if !r.f("target_frequency").is_empty() {
+            lines.push(format!("Protect {} {}", r.title, r.f("target_frequency")))
+        }
+        let repeated = a
+            .iter()
+            .rev()
+            .filter(|(k, _)| {
+                k.starts_with("schedule/") && k.as_str() < format!("schedule/{now}.md").as_str()
+            })
+            .take(7)
+            .filter(|(_, text)| {
+                text.lines()
+                    .any(|l| !l.starts_with("[done]") && l.split_whitespace().any(|w| w == r.id))
+            })
+            .count();
+        if repeated >= 2 && r.id.starts_with("T-") {
+            lines.push(format!(
+                "Review {} after {repeated} planned days. Split, shrink or defer?",
+                r.title
+            ))
+        }
+        if let Some(times) = samples.get_mut(&r.title.to_lowercase())
+            && times.len() >= 3
+        {
+            times.sort_unstable();
+            let n = times.len();
+            let median = (times[(n - 1) / 2] as u64 + times[n / 2] as u64) / 2;
+            lines.push(format!(
+                "{}: consider {median} min ({n} observations)",
+                r.title
+            ))
+        }
+    }
+    lines.push("Was recovery protected? Choose one outcome for next week.".into());
+    Ok(lines.join("\n"))
+}

@@ -1,0 +1,293 @@
+use chrono::NaiveDate;
+use ruste::{Result, fail};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+mod agent;
+mod domain;
+mod schedule;
+mod store;
+mod telegram;
+use domain::*;
+use store::*;
+const COMMANDS: [(&str, &str); 15] = [
+    (
+        "add",
+        "TYPE title | field=value | field=value. T task, C calendar, G goal, PRJ project, A activity, R recurring, I inbox, S someday, M preference, F feedback. Fields priority P0-P3, due, work_date, date YYYY-MM-DD, start/end HH:MM, repeats, cadence, next_due, target_frequency, estimate_min, project, depends_on, next_action_id, energy, context, checklist separated by semicolons, remind YYYY-MM-DD HH:MM",
+    ),
+    (
+        "edit",
+        "ID field value. Use check for a checklist entry, remaining_min for progress, status blocked or dropped only on request",
+    ),
+    (
+        "profile",
+        "Key=value e.g. Timezone=Europe/London, Typical wake time=08:00",
+    ),
+    (
+        "done",
+        "ID or ID@YYYY-MM-DD-01 followed optionally by actual minutes",
+    ),
+    (
+        "history",
+        "Search schedule, memory and completion history by literal date, ID or keyword",
+    ),
+    ("find", "Search related records by keywords or ID"),
+    ("list", "List records by optional status"),
+    (
+        "preview",
+        "Preview schedule for today, tomorrow, week or YYYY-MM-DD [days]",
+    ),
+    (
+        "plan",
+        "Stage schedule for today, tomorrow, week or YYYY-MM-DD [days]",
+    ),
+    ("now", "Recommend by minutes [energy] [context]"),
+    (
+        "month",
+        "Strategic overview for YYYY-MM without exact times",
+    ),
+    ("review", "Review blockers and goals"),
+    ("today", "Show saved schedule"),
+    ("snooze", "ID minutes. Set a reminder from now."),
+    ("inbox", "Capture rough text"),
+];
+fn command(a: &mut Files, input: &str) -> Result<String> {
+    if input.contains(['\n', '\r']) {
+        return fail("One operation per line");
+    }
+    let (cmd, arg) = input.split_once(' ').unwrap_or((input, ""));
+    let d = clock(a)?.date_naive();
+    match cmd {
+        "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
+            + "\n/undo /confirm /cancel /exit"),
+        "/add" => add(a, arg, d),
+        "/inbox" => add(a, &format!("I {arg}"), d),
+        "/history" if !arg.is_empty() => Ok(a
+            .iter()
+            .filter(|(k, _)| !k.starts_with("data/") || k.ends_with("completed.md"))
+            .flat_map(|(_, v)| {
+                v.lines()
+                    .filter(|l| l.to_lowercase().contains(&arg.to_lowercase()))
+            })
+            .take(80)
+            .collect::<Vec<_>>()
+            .join("\n")),
+        "/find" => search(a, arg),
+        "/profile" => {
+            let (k, v) = arg.split_once('=').ok_or("Expected key=value")?;
+            if k.eq_ignore_ascii_case("timezone") {
+                v.parse::<chrono_tz::Tz>()?;
+            }
+            let p = a.entry("data/profile.md".into()).or_default();
+            *p = set(p, k, v);
+            Ok(format!("Updated {k}"))
+        }
+        "/edit" => {
+            let mut args = arg.splitn(3, ' ');
+            let id = args.next().unwrap();
+            let k = args.next().ok_or("Missing field")?;
+            let v = args.next().ok_or("Missing value")?;
+            if k.eq_ignore_ascii_case("status") && !matches!(v, "active" | "blocked" | "dropped") {
+                return fail("Use /done for completion");
+            }
+            edit(a, id, k, v)?;
+            Ok(format!("Updated {id}"))
+        }
+        "/done" => done(a, arg, d),
+        "/review" => review(a, None),
+        "/month" => review(a, Some(arg)),
+        "/list" => {
+            let items = rows(a)
+                .into_iter()
+                .filter(|r| arg.is_empty() || r.f("status") == arg)
+                .map(|r| format!("{} {} {} {}", r.id, r.f("status"), r.title, r.f("due")))
+                .collect::<Vec<_>>();
+            Ok(if items.is_empty() {
+                "No matching items".into()
+            } else {
+                items.join("\n")
+            })
+        }
+        "/snooze" => {
+            let (id, n) = arg.split_once(' ').ok_or("Use /snooze ID minutes")?;
+            let mins = n.parse::<u16>()?;
+            if mins == 0 {
+                return fail("Choose a positive delay");
+            }
+            let time = (clock(a)? + chrono::Duration::minutes(mins.into()))
+                .format("%Y-%m-%d %H:%M")
+                .to_string();
+            edit(a, id, "remind", &time)?;
+            Ok(format!("Reminder {id} at {time}"))
+        }
+        "/now" => schedule::recommend(a, arg),
+        "/today" => Ok(a
+            .get(&format!("schedule/{d}.md"))
+            .cloned()
+            .unwrap_or("No saved plan. Use /plan today".into())),
+        "/preview" | "/plan" => schedule::plan(a, arg, cmd == "/plan"),
+        _ => fail("Unknown command. Use /help"),
+    }
+}
+#[derive(Default)]
+struct Session {
+    history: String,
+    pending: Option<(Files, Files, String)>,
+}
+impl Session {
+    fn run(&mut self, path: &Path, input: &str, receipt: &str) -> Result<String> {
+        let repo = Repo::open(path)?;
+        let before = repo.read()?;
+        if !receipt.is_empty()
+            && !repo
+                .git(&[
+                    "log",
+                    "-1",
+                    "--format=%H",
+                    "--fixed-strings",
+                    "--grep",
+                    receipt,
+                ])?
+                .is_empty()
+        {
+            return Ok("Already recorded".into());
+        }
+        let msg = format!("Planner decision {receipt}").trim().to_owned();
+        if input == "/cancel" {
+            self.history.push_str("\nProposal cancelled.");
+            self.pending = None;
+            return Ok("Cancelled".into());
+        }
+        if input == "/confirm" {
+            let (old, new, action) = self.pending.take().ok_or("No pending decision")?;
+            if old != before {
+                return fail("Workspace changed. Request again");
+            }
+            if let Some(head) = action.strip_prefix("undo:") {
+                repo.clean()?;
+                if repo.git(&["rev-parse", "HEAD"])? != head {
+                    return fail("Stale undo");
+                }
+                repo.git(&["revert", "--no-edit", "HEAD"])?;
+                return Ok("Reverted".into());
+            }
+            repo.save(&old, &new, &msg)?;
+            self.history.push_str("\nDecision confirmed and saved.");
+            return Ok("Saved".into());
+        }
+        if input == "/undo" && self.pending.is_some() {
+            return fail("Cancel the pending change before undo");
+        }
+        if input == "/undo" {
+            let head = repo.git(&["rev-parse", "HEAD"])?;
+            repo.git(&["rev-parse", "HEAD^"])?;
+            self.pending = Some((before.clone(), before, format!("undo:{head}")));
+            return Ok(format!("Revert {}? /confirm or /cancel", &head[..10]));
+        }
+        let mut a = before.clone();
+        if !receipt.is_empty() && input.starts_with("/history") {
+            return fail("Use the local terminal for source history");
+        }
+
+        let (reply, actions) = if input.starts_with('/') {
+            (
+                if input.starts_with("/find ") && !receipt.is_empty() {
+                    let q = input[6..].to_lowercase();
+                    rows(&a)
+                        .into_iter()
+                        .filter(|r| r.raw.to_lowercase().contains(&q))
+                        .map(|r| format!("{} {} {}", r.id, r.title, r.f("status")))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    command(&mut a, input)?
+                },
+                vec![],
+            )
+        } else {
+            agent::ask(path, &mut a, input, &self.history)?
+        };
+        if a != before && self.pending.is_some() {
+            return fail("Confirm or cancel the pending decision first");
+        }
+        let reply = if reply.is_empty() {
+            "No matching results.".into()
+        } else {
+            reply
+        };
+        let reply = if a != before && (!actions.is_empty() || input.ends_with(" dropped")) {
+            self.pending = Some((before, a, "save".into()));
+            format!(
+                "{reply}\nProposed changes:\n{}\n/confirm or /cancel",
+                if actions.is_empty() {
+                    input.into()
+                } else {
+                    actions.join("\n")
+                }
+            )
+        } else {
+            repo.save(&before, &a, &msg)?;
+            reply
+        };
+        self.history += &format!("\n{input}\n{reply}");
+        if self.history.chars().count() > 12000 {
+            self.history = self
+                .history
+                .chars()
+                .rev()
+                .take(10000)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect()
+        }
+        Ok(reply)
+    }
+}
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args().collect();
+    match args.get(1).map(String::as_str) {
+        Some("telegram" | "accounts") => telegram::run(&args),
+        Some("open" | "init") => {
+            let mut path = PathBuf::from(args.get(2).ok_or("Specify a private directory")?);
+            if path.join("private/.git").exists() {
+                path.push("private")
+            }
+            drop(Repo::open(&path)?);
+            let mut s = Session::default();
+            if args.len() > 3 {
+                println!("{}", s.run(&path, &args[3..].join(" "), "")?);
+                return Ok(());
+            }
+            println!(
+                "NudgePal · /help for commands · /exit to quit\nSet /profile Timezone=Area/City (default UTC)."
+            );
+            loop {
+                let mut l = String::new();
+                if std::io::stdin().read_line(&mut l)? == 0 {
+                    break;
+                }
+                let l = l.trim();
+                if l == "/exit" {
+                    break;
+                }
+                match s.run(&path, l.trim(), "") {
+                    Ok(r) => println!("{r}"),
+                    Err(e) => eprintln!("{e}"),
+                }
+            }
+            Ok(())
+        }
+        _ => {
+            println!(
+                "nudgepal init|open DIRECTORY [REQUEST]\nnudgepal accounts approve|revoke ID\nnudgepal telegram start"
+            );
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

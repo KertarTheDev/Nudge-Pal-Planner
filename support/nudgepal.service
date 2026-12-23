@@ -1,0 +1,14 @@
+[Unit]
+Description=NudgePal Telegram planner
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/nudgepal/service.env
+ExecStart=%h/.local/bin/nudgepal telegram start
+UMask=0077
+NoNewPrivileges=true
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
