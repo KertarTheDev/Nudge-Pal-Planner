@@ -146,3 +146,14 @@ button, inbox capture and confirmed undo. Its temporary workspace contained only
 fictional items. A loopback fixture verified a 503 after staging, recovery on the
 next request and refusal after shutdown. The live Telegram trial used no hosted
 model. Multi-account and retry tests used local fixtures.
+
+A control with delegation disabled found the same ID in 2.1 seconds and used
+22340 input tokens on the last turn. Both cases succeeded. This one pair does
+not demonstrate a recall improvement. Try the default without delegation first.
+The isolated selector may help when paraphrases share no words, extra records
+crowd out a match and the main model fails to find it using the search tool.
+
+The alpha.1 CI archives passed checksums and both contained the RustE and Pi
+attribution. Each referenced glibc up to 2.34. The downloaded x86_64 binary
+took 0.545 seconds for ten Git captures and 0.059 seconds for a week and commit
+on the development PC. Measure the Pi separately with the included benchmark.

@@ -7,10 +7,14 @@ a Linux terminal or as a self-hosted Telegram bot. Your plans are editable Markd
 in local Git. The Rust application embeds RustE and works without Kilo.
 
 **Linux alpha** for 64-bit Raspberry Pi OS (ARM64) and x86-64 PCs.
-[Download a prerelease](https://github.com/KertarTheDev/Nudge-Pal-Planner/releases) |
+[Releases](https://github.com/KertarTheDev/Nudge-Pal-Planner/releases) |
 [Install and configure](package/README.md) |
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
+
+Use the 1.0 alpha archives for this guide. Older ZIP releases use Kilo.
+The [native build and packaging checks](https://github.com/KertarTheDev/Nudge-Pal-Planner/actions/runs/51310634747)
+cover both architectures. Both alpha.1 binaries reference glibc up to 2.34.
 
 ## Choose a setup
 
@@ -57,7 +61,9 @@ Ask "I have 25 minutes. What will help most with my goal?" or "Do I already have
 a task for replacing my travel document?" The model considers goals, commitments,
 relevant history and active tasks. Rust checks constraints, permissions and commits.
 The context window is configurable. An optional isolated request can check titles
-that did not fit. It has no tools or authority to save changes.
+that did not fit. It has no tools or authority to save changes. Start with
+`NUDGEPAL_DELEGATE=no` on the Pi. In a [paired test](docs/local-model-evaluation.md#context-and-availability-follow-up-2026-12-23)
+both modes found the duplicate and the extra request took longer.
 
 If the model server goes offline, chat reports the outage. Local commands such as
 /inbox, /now, /today, /preview and /review keep working. Reminders continue while
