@@ -16,7 +16,7 @@ host procedures. See [roadmap](roadmap.md) for implementation gaps.
 - Preserve existing Markdown, identifiers, history and unknown fields. Open compatible
   repositories directly. Refuse remotes. Stage discussion separately from final decisions.
   Each saved decision is one private commit. Undo creates compensating history.
-- Profiles use IANA timezones. Use exact dates, unique occurrences, one dated schedule,
+- Profiles accept IANA names and legacy whole-hour GMT or UTC offsets. Use exact dates, unique occurrences, one dated schedule,
   capacity based on the union of unavailable intervals, configurable buffer, protected
   recovery, explicit conflicts and honest completion. Prefer one feasible next action.
 - Telegram authorization precedes planner access. Never share context between accounts.

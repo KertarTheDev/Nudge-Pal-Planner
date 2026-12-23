@@ -508,3 +508,41 @@ fn overflow_is_separate_and_contains_no_retrieved_ids() {
     assert_eq!(prompt.matches("Renew passport").count(), 1);
     assert!(!overflow.iter().any(|r| r.title == "Renew passport"));
 }
+
+#[test]
+fn legacy_timezone_direction_and_repair() {
+    use chrono::Offset;
+    for (name, hours) in [
+        ("GMT+7", 7),
+        ("utc-05:00", -5),
+        ("Etc/GMT+7", -7),
+        ("UTC+14", 14),
+        ("GMT-12", -12),
+        ("", 0),
+    ] {
+        let local = chrono::Utc::now().with_timezone(&timezone(name).unwrap());
+        assert_eq!(local.offset().fix().local_minus_utc(), hours * 3600);
+    }
+    for name in ["GMT+24", "UTC-13", "GMT++7", "UTC+07:30"] {
+        assert!(timezone(name).is_err());
+    }
+    let (_, mut a) = sample();
+    go(&mut a, "/add T Example");
+    a.insert(
+        "data/profile.md".into(),
+        "- Timezone: GMT+7\n- Custom: keep\n".into(),
+    );
+    let before = a.clone();
+    assert!(go(&mut a, "/preview tomorrow").contains("Example"));
+    assert_eq!(a, before);
+    a.insert("data/profile.md".into(), "- Timezone: unsupported\n".into());
+    assert!(go(&mut a, "/list").contains("Example"));
+    assert!(
+        command(&mut a, "/today")
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid profile timezone")
+    );
+    go(&mut a, "/profile Timezone=UTC+3");
+    assert!(clock(&a).is_ok());
+}

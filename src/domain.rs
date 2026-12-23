@@ -351,16 +351,49 @@ pub fn done(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
     }
     Ok(format!("Completed {title}"))
 }
+pub fn timezone(value: &str) -> Result<chrono_tz::Tz> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(chrono_tz::UTC);
+    }
+    // Bare GMT/UTC offsets in legacy profiles use east-positive notation.
+    // IANA Etc/GMT names use the opposite sign and must pass through unchanged.
+    let upper = value.to_ascii_uppercase();
+    if let Some(offset) = upper
+        .strip_prefix("GMT")
+        .or_else(|| upper.strip_prefix("UTC"))
+        && let Some(sign) = offset
+            .trim()
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '+' | '-'))
+    {
+        let hours = offset.trim()[1..].trim();
+        let hours = hours.strip_suffix(":00").unwrap_or(hours);
+        if (1..=2).contains(&hours.len()) && hours.bytes().all(|b| b.is_ascii_digit()) {
+            let h = hours.parse::<i16>()?;
+            if h == 0 {
+                return Ok(chrono_tz::UTC);
+            }
+            let west = if sign == '+' { -h } else { h };
+            if let Ok(zone) = format!("Etc/GMT{west:+}").parse() {
+                return Ok(zone);
+            }
+        }
+    } else if let Ok(zone) = value.parse() {
+        return Ok(zone);
+    }
+    fail(
+        "Invalid profile timezone. Use /profile Timezone=Area/City or a whole-hour offset such as UTC+3",
+    )
+}
+
 pub fn clock(a: &Files) -> Result<chrono::DateTime<chrono_tz::Tz>> {
     let tz = field(
         a.get("data/profile.md").map_or("", String::as_str),
         "Timezone",
     );
-    Ok(chrono::Utc::now().with_timezone(&if tz.is_empty() {
-        chrono_tz::UTC
-    } else {
-        tz.parse()?
-    }))
+    Ok(chrono::Utc::now().with_timezone(&timezone(tz)?))
 }
 
 // Optional loopback-only semantic candidate ranking. Never merge on this score.

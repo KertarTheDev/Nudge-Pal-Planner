@@ -59,13 +59,13 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
         return fail("One operation per line");
     }
     let (cmd, arg) = input.split_once(' ').unwrap_or((input, ""));
-    let d = clock(a)?.date_naive();
+    let date = || clock(a).map(|now| now.date_naive());
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
             + "\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
         "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
-        "/add" => add(a, arg, d),
-        "/inbox" => add(a, &format!("I {arg}"), d),
+        "/add" => add(a, arg, date()?),
+        "/inbox" => add(a, &format!("I {arg}"), date()?),
         "/history" if !arg.is_empty() => Ok(a
             .iter()
             .filter(|(k, _)| !k.starts_with("data/") || k.ends_with("completed.md"))
@@ -80,7 +80,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
         "/profile" => {
             let (k, v) = arg.split_once('=').ok_or("Expected key=value")?;
             if k.eq_ignore_ascii_case("timezone") {
-                v.parse::<chrono_tz::Tz>()?;
+                timezone(v)?;
             }
             let p = a.entry("data/profile.md".into()).or_default();
             *p = set(p, k, v);
@@ -97,7 +97,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
             edit(a, id, k, v)?;
             Ok(format!("Updated {id}"))
         }
-        "/done" => done(a, arg, d),
+        "/done" => done(a, arg, date()?),
         "/review" => review(a, None),
         "/month" => review(a, Some(arg)),
         "/list" => {
@@ -126,7 +126,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
         }
         "/now" => schedule::recommend(a, arg),
         "/today" => Ok(a
-            .get(&format!("schedule/{d}.md"))
+            .get(&format!("schedule/{}.md", date()?))
             .cloned()
             .unwrap_or("No saved plan. Use /plan today".into())),
         "/preview" | "/plan" => schedule::plan(a, arg, cmd == "/plan"),

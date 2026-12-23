@@ -6,7 +6,7 @@ describes desired behavior. See [live checks](local-model-evaluation.md) for evi
 | Area | Delivered | Still to qualify or improve |
 | --- | --- | --- |
 | Engine | RustE v0.1.1, typed capture, approval, shared terminal and Telegram service | More local Qwen server variants and long sessions |
-| Storage | Editable Markdown, in-place aliases, Git transactions, recovery, undo | More legacy layouts, interrupted initialization and conflict repair |
+| Storage | Editable Markdown, in-place aliases and legacy whole-hour timezone offsets, Git transactions, recovery, undo | Fractional offsets require an IANA zone. More legacy layouts, interrupted initialization and conflict repair |
 | Context | Strategic context, FTS, optional local similarity, isolated overflow title selection, 256k trial | Bounded overflow can miss candidates. Measure recall across languages and repeated trials |
 | Planning | Capacity, recovery, dependencies, energy, transitions, historical medians, overnight events, daily instances, exception dates, locked blocks and replanning | Greedy placement can miss feasible schedules. More DST, recurrence and partial-progress cases |
 | Decisions | Routine direct commands and exact simple task captures save automatically | Broader natural language support. Pending proposals are in memory and expire on restart |
