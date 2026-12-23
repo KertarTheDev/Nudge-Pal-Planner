@@ -1,0 +1,22 @@
+--- a/crates/local-agent-core/src/chat.rs
++++ b/crates/local-agent-core/src/chat.rs
+@@ -281,8 +281,18 @@
+                 .get(k)
+                 .is_some_and(|v| !v.is_null() && v != &json!("") && v != &json!([]))
+         });
++        // OpenRouter can repeat the terminal choice in a usage-only trailer.
++        // Never accept new content, a changed reason or a second tool delta.
++        let trailer = value.get("usage").is_some_and(Value::is_object)
++            && delta.as_object().expect("validated object").keys().all(|k| matches!(k.as_str(), "role" | "content"))
++            && matches!(
++                (self.finish, optional_text(choice, "finish_reason")?),
++                (Some(Finish::Stop), Some("stop"))
++                    | (Some(Finish::ToolCalls), Some("tool_calls"))
++                    | (Some(Finish::Length), Some("length"))
++            );
+         if self.finish.is_some()
+-            && (has_content || choice.get("finish_reason").is_some_and(|v| !v.is_null()))
++            && (has_content || (!trailer && choice.get("finish_reason").is_some_and(|v| !v.is_null())))
+         {
+             return fail("Assistant data after finish reason");
+         }

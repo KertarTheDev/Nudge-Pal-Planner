@@ -10,9 +10,16 @@ bash support/build-release.sh
 (cd dist && sha256sum -c SHA256SUMS.txt)
 ```
 
+The SDK bootstrap verifies the upstream v0.1.1 checksum before applying
+support/ruste-usage.patch. This accepts a repeated finish reason on an otherwise
+empty OpenRouter usage trailer. Recheck this patch when upgrading RustE.
+
 CI runs verification on pull requests and main. Version tags create a draft containing
 the binary archive and SHA256SUMS.txt. Before publishing verify third-party license
 coverage, inspect the archive, test the extracted executable on a clean machine and
 record glibc requirements. Complete docs/local-model-evaluation.md and test a dedicated
 disposable Telegram bot with synthetic accounts. Never ship development or personal state.
 Do not publish a stable release while docs/roadmap.md qualification gaps remain.
+
+The local Linux alpha build referenced GLIBC_2.39 as its highest glibc symbol version.
+Check the actual CI artifact independently before announcing distribution support.

@@ -3,6 +3,7 @@ use ruste::{Result, fail};
 use serde_json::{Value, json};
 use std::{
     env, fs,
+    io::IsTerminal,
     path::{Path, PathBuf},
 };
 mod agent;
@@ -258,8 +259,16 @@ fn main() -> Result<()> {
             drop(Repo::open(&path)?);
             let mut s = Session::default();
             if args.len() > 3 {
-                println!("{}", s.run(&path, &args[3..].join(" "), "")?);
-                return Ok(());
+                let reply = s.run(&path, &args[3..].join(" "), "")?;
+                if s.pending.is_none() {
+                    println!("{reply}");
+                    return Ok(());
+                }
+                if !std::io::stdin().is_terminal() {
+                    println!("{}", reply.trim_end_matches("/confirm or /cancel"));
+                    return fail("Proposal discarded. Run interactively to confirm changes.");
+                }
+                println!("{reply}");
             }
             println!(
                 "NudgePal · /help for commands · /exit to quit\nSet /profile Timezone=Area/City (default UTC)."

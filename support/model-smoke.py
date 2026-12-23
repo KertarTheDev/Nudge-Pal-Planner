@@ -10,13 +10,16 @@ class Fixture(BaseHTTPRequestHandler):
         delta = {"content":"Ready to save."}
         if tool:
             delta = {"tool_calls":[{"index":0,"id":"call_1","type":"function",
-                "function":{"name":"add","arguments":json.dumps({"argument":"T Fictional test"})}}]}
+                "function":{"name":"add","arguments":json.dumps({"kind":"T","title":"Fictional test","estimate_min":15})}}]}
         self.send_response(200)
         self.send_header("Content-Type","text/event-stream")
         self.end_headers()
         for action,reason in [(delta,None),({}, "tool_calls" if tool else "stop")]:
             chunk = {"choices":[{"index":0,"delta":action,"finish_reason":reason}]}
             self.wfile.write(b"data: "+json.dumps(chunk).encode()+b"\n\n")
+        trailer = {"choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":reason}],
+                   "usage":{"prompt_tokens":130,"completion_tokens":30}}
+        self.wfile.write(b"data: "+json.dumps(trailer).encode()+b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
 
 with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) as server:
@@ -36,6 +39,7 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
                     buf+=os.read(master,4096)
                 os.write(master,(response or match[1])+b"\n")
             assert proc.wait(timeout=5)==0
-            assert "Fictional test" in open(path+"/data/tasks.md").read()
+            saved = open(path+"/data/tasks.md").read()
+            assert "Fictional test" in saved and "- estimate_min: 15" in saved
         finally:
             proc.kill()

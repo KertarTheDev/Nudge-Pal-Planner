@@ -115,6 +115,67 @@ impl Journal for VolatileJournal<'_> {
         Ok(())
     }
 }
+const ADD_FIELDS: &[&str] = &[
+    "priority",
+    "estimate_min",
+    "due",
+    "date",
+    "start",
+    "end",
+    "work_date",
+    "repeats",
+    "repeat_until",
+    "cadence",
+    "next_due",
+    "target_frequency",
+    "preferred_windows",
+    "skip_policy",
+    "project",
+    "next_action_id",
+    "depends_on",
+    "energy",
+    "context",
+    "checklist",
+    "remind",
+    "minimum_viable_progress",
+    "notes",
+];
+fn schema(name: &str) -> Value {
+    if name != "add" {
+        return json!({"type":"object","properties":{"argument":{"type":"string","maxLength":2000}},"required":["argument"],"additionalProperties":false});
+    }
+    let mut props = json!({"kind":{"type":"string","enum":TYPES.map(|(k,_)|k)},"title":{"type":"string","maxLength":256}});
+    for &field in ADD_FIELDS {
+        props[field] = json!({"type":"string","maxLength":500})
+    }
+    props["project"]["description"] = json!("Existing PRJ- ID only. Omit for goals.");
+    props["next_action_id"]["description"] = json!("Only for kind PRJ. Must be an existing T- ID.");
+    props["estimate_min"] = json!({"type":"integer","minimum":1,"maximum":525600});
+    props["priority"] = json!({"type":"string","enum":["P0","P1","P2","P3"]});
+    json!({"type":"object","properties":props,"required":["kind","title"],"additionalProperties":false})
+}
+pub(crate) fn capture(args: &Value) -> Result<String> {
+    let title = args["title"].as_str().ok_or("Missing title")?;
+    if title.contains(['|', '=', '\n', '\r']) {
+        return fail("Use separate fields for metadata");
+    }
+    let mut arg = format!("{} {title}", args["kind"].as_str().ok_or("Missing type")?);
+    for &k in ADD_FIELDS {
+        if let Some(v) = args.get(k) {
+            let value = v
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| v.to_string());
+            if value.contains(['|', '\n', '\r']) {
+                return fail("Invalid field separator");
+            }
+            if !value.trim().is_empty() {
+                arg += &format!(" | {k}={value}")
+            }
+        }
+    }
+    Ok(arg)
+}
 struct Tools<'a> {
     a: &'a mut Files,
     actions: Vec<String>,
@@ -122,13 +183,25 @@ struct Tools<'a> {
 impl Executor for Tools<'_> {
     fn execute(&mut self, c: &ToolCall, _: &mut dyn FnMut(Value) -> Result<()>) -> Result<Value> {
         let args = c.params()?;
-        let arg = args["argument"].as_str().ok_or("Missing argument")?;
+        let captured;
+        let arg = if c.name == "add" {
+            captured = capture(&args)?;
+            captured.as_str()
+        } else {
+            args["argument"].as_str().ok_or("Missing argument")?
+        };
         let cmd = format!("/{} {}", c.name, arg);
         let before = self.a.clone();
         match command(self.a, cmd.trim()) {
             Ok(msg) => {
                 if *self.a != before {
                     self.actions.push(match c.name.as_str() {
+                        "add" => format!(
+                            "{msg}{}",
+                            arg.split_once('|')
+                                .map(|(_, fields)| format!(" | {}", fields.trim()))
+                                .unwrap_or_default()
+                        ),
                         "plan" => format!("Save schedule {}", arg),
                         "edit" => format!("Change {arg}"),
                         "profile" => format!("Profile {arg}"),
@@ -183,7 +256,11 @@ pub fn ask(
     let mut client = Client::new(&cfg)?;
     let mut registry = Registry::default();
     for (name, desc) in COMMANDS {
-        registry.register(ToolSpec{name:name.into(),description:desc.into(),schema:json!({"type":"object","properties":{"argument":{"type":"string","maxLength":2000}},"required":["argument"],"additionalProperties":false}),permission:Permission{scope:Scope::Project,writes:!matches!(name,"find"|"now"|"preview"|"list"|"review"|"month"|"today"|"history"),direct_network:false,purpose:"Planner only, changes staged for confirmation".into(),resources:vec![],expected_destinations:vec![]}})?;
+        registry.register(ToolSpec{
+ name:name.into(),
+ description:if name=="add"{"Stage one item. Use kind T for a task, G goal, PRJ project, C calendar, R routine, A activity, I inbox, S someday, M preference or F feedback. Use a plain title. Omit unknown fields. Use YYYY-MM-DD dates, HH:MM times and semicolons between checklist entries.".into()}else{desc.into()},
+ schema:schema(name),
+ permission:Permission{scope:Scope::Project,writes:!matches!(name,"find"|"now"|"preview"|"list"|"review"|"month"|"today"|"history"),direct_network:false,purpose:"Planner only, changes staged for confirmation".into(),resources:vec![],expected_destinations:vec![]}})?;
     }
     let policy = include_str!("../package/AGENTS.md");
     let manifest = Manifest::new(
@@ -205,11 +282,10 @@ pub fn ask(
         pending: None,
         sequence: 0,
     };
-    let mut overview = review(a, None)?.chars().take(4000).collect::<String>();
-    overview += &format!(
-        "Local time {}. Changes are staged only. Search before capture, compare paraphrases. Use empty argument for no parameters.\n",
-        clock(a)?
-    );
+    let mut overview = String::from("Planner data\n");
+    overview.extend(review_facts(a, None)?.chars().take(4000));
+    overview.push('\n');
+    overview += &format!("Local time {}.\n", clock(a)?);
     for (k, v) in a.iter().filter(|(k, _)| {
         k.starts_with("memory/") || k.ends_with("profile.md") || k.ends_with("planning-rules.md")
     }) {

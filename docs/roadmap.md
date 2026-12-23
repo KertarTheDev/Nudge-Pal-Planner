@@ -6,7 +6,7 @@ reference, not evidence that all workflows pass. Keep qualification work visible
 | Phase | Delivered | Remaining qualification or work |
 | --- | --- | --- |
 | 0 | Root guidance, embedded policy, historical behavior and test matrix | Maintain alongside application |
-| 1 | Locked RustE SDK, guarded tool registry, terminal approval, mock SSE | Real provider and context-size trials |
+| 1 | Locked RustE SDK, guarded tool registry, terminal approval, mock SSE | OpenRouter Qwen4 35B smoke passed. Context-size trials and local provider tests remain |
 | 2 | In-place Markdown, Git lock, recovery journal, existing field aliases and undo | More legacy variants, interrupted initialization, conflict repair UI |
 | 3 | Typed operations, record relationships, partial progress and completion | Stronger field validation and automatic inbox conversion |
 | 4 | Profile, goals, active inventory, SQLite FTS and optional Ollama similarity | Rebuildable persistent indexes, overflow coverage and measured paraphrase accuracy |
@@ -18,7 +18,7 @@ reference, not evidence that all workflows pass. Keep qualification work visible
 | 10 | CI, archive, checksum, dependency notices and smoke tests | Hosted CI, clean-machine compatibility and license review before publishing |
 
 Do not use for safety-critical reminders. Telegram sends final responses only, but generative
-answers may repeat context. Anyone with host file access can inspect the unencrypted repositories.
+answers may repeat context. In a Qwen4 terminal trial a declined hobby elicited an unrelated task list. Verify final-answer privacy before using Telegram with personal data. Anyone with host file access can inspect the unencrypted repositories.
 Operator approval applies to each model configuration and workspace. Use fictional workspaces
 until live isolation and model evaluations pass. The shared poller currently processes jobs in
 sequence, so a long inference can delay other accounts.

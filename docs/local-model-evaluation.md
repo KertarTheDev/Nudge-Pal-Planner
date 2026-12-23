@@ -106,3 +106,22 @@ Run the following cases before increasing the budget.
 6. Ask to preview a busy day. Verify no new Git commit and no raw tool transcript.
 
 Never reuse personal workspaces or a production Telegram token for these tests.
+
+## Linux alpha live checks, 2026-12-23
+
+Tested the terminal with qwen/qwen4-35b-a3b on OpenRouter, RustE v0.1.1 with the
+usage trailer patch, default planner tools, a 100000-token configured window and
+2048 output tokens. These short fictional requests do not measure long-context quality.
+
+A trip goal and passport renewal were seeded with direct commands. The model identified
+a travel-document paraphrase and recommended the passport task for a 25-minute opening.
+An independent suitcase purchase saved a 15-minute estimate and made exactly one commit
+after confirmation. The duplicate check, recommendation, tomorrow preview and declined
+hobby left HEAD unchanged.
+
+Early trials exposed repeated finish reasons, metadata in titles, inappropriate goal
+links and unsolicited review questions. Regression tests cover stream validation, field
+separation, relationship types and separation of review questions from planning facts.
+Model prose can still imply links absent from Markdown. Verify proposed fields and
+measure this in repeated trials. Telegram, full context pressure and the complete
+scenario matrix remain unqualified.

@@ -279,3 +279,62 @@ fn unavailable_time_is_counted_once() {
     let plan = go(&mut a, "/preview tomorrow");
     assert!(plan.contains("95 min buffer"));
 }
+
+#[test]
+fn capture_fields_cannot_bleed_into_title() {
+    let (_, mut a) = sample();
+    let arg = agent::capture(
+        &json!({"kind":"T","title":"Buy suitcase","estimate_min":15,"priority":"P1"}),
+    )
+    .unwrap();
+    go(&mut a, &format!("/add {arg}"));
+    let r = rows(&a)[0];
+    assert_eq!(r.title, "Buy suitcase");
+    assert_eq!(r.minutes(), 15);
+    assert_eq!(r.f("priority"), "P1");
+    assert!(
+        agent::capture(&json!({"kind":"T","title":"task=Buy suitcase estimate_min=15"})).is_err()
+    );
+}
+
+#[test]
+fn reject_late_stream_changes() {
+    for (reason, delta) in [
+        ("tool_calls", json!({})),
+        ("stop", json!({"content":"extra"})),
+        ("stop", json!({"tool_calls":[{}]})),
+    ] {
+        let start =
+            json!({"choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]});
+        let tail = json!({"choices":[{"index":0,"delta":delta,"finish_reason":reason}],"usage":{"prompt_tokens":5}});
+        let input = format!("data: {start}\n\ndata: {tail}\n\ndata: [DONE]\n\n");
+        assert!(ruste::chat::parse_stream(input.as_bytes(), &mut |_| Ok(())).is_err());
+    }
+}
+
+#[test]
+fn reject_goals_as_project_or_next_action() {
+    let (_, mut a) = sample();
+    go(&mut a, "/add G Autumn trip");
+    let goal = rows(&a)[0].id.to_owned();
+    let original = a.clone();
+    for attr in [
+        "project=Autumn trip".to_string(),
+        format!("next_action_id={goal}"),
+        format!("project={goal}"),
+    ] {
+        assert!(command(&mut a, &format!("/add T Buy suitcase | {attr}")).is_err());
+    }
+    assert!(command(&mut a, &format!("/edit {goal} project {goal}")).is_err());
+    assert_eq!(a, original);
+}
+
+#[test]
+fn background_retains_goals_without_review_questions() {
+    let (_, mut a) = sample();
+    go(&mut a, "/add G Autumn trip");
+    let facts = review_facts(&a, None).unwrap();
+    assert!(facts.contains("Autumn trip"));
+    assert!(!facts.contains("Was recovery") && !facts.contains("Weekly review"));
+    assert!(go(&mut a, "/review").contains("Was recovery"));
+}

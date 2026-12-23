@@ -111,6 +111,27 @@ pub fn search(a: &Files, q: &str) -> Result<String> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(items.join("\n").chars().take(12000).collect())
 }
+fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result<()> {
+    let target = value.trim();
+    if target.is_empty() {
+        return Ok(());
+    }
+    let prefix = match key.to_ascii_lowercase().as_str() {
+        "project" => "PRJ-",
+        "next_action_id" if owner.starts_with("PRJ-") => "T-",
+        "next_action_id" => return fail("Only projects have a next_action_id. Omit this field."),
+        _ => return Ok(()),
+    };
+    if target == owner
+        || !target.starts_with(prefix)
+        || all.iter().filter(|r| r.id == target).count() != 1
+    {
+        return fail(format!(
+            "Use an existing {prefix} ID for {key} or omit that field"
+        ));
+    }
+    Ok(())
+}
 pub fn edit(a: &mut Files, id: &str, k: &str, v: &str) -> Result<()> {
     if !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         || k.is_empty()
@@ -119,6 +140,7 @@ pub fn edit(a: &mut Files, id: &str, k: &str, v: &str) -> Result<()> {
         return fail("Bad field");
     }
     let all = rows(a);
+    validate_link(&all, id, k, v)?;
     let mut found = all.iter().filter(|r| r.id == id);
     let r = found.next().ok_or("Unknown ID")?;
     if found.next().is_some() {
@@ -176,6 +198,7 @@ pub fn add(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
         {
             return fail("Invalid field");
         }
+        validate_link(&all, &id, k, v)?;
         if k == "checklist" {
             for item in v.split(';') {
                 record += &format!("  - [ ] {}\n", item.trim())
@@ -323,12 +346,18 @@ pub fn similar(a: &Files, query: &str) -> Result<String> {
 }
 
 pub fn review(a: &Files, month: Option<&str>) -> Result<String> {
+    let heading = month.map_or_else(|| "Weekly review".into(), |m| format!("Monthly focus {m}"));
+    let facts = review_facts(a, month)?;
+    Ok(format!(
+        "{heading}\n{facts}\nWas recovery protected? Choose one outcome for next week."
+    ))
+}
+pub fn review_facts(a: &Files, month: Option<&str>) -> Result<String> {
     let now = clock(a)?.date_naive();
     if let Some(m) = month {
         format!("{m}-01").parse::<NaiveDate>()?;
     }
-    let mut lines =
-        vec![month.map_or_else(|| "Weekly review".into(), |m| format!("Monthly focus {m}"))];
+    let mut lines = Vec::new();
     let all = rows(a);
     let history = a.get("data/completed.md").map_or("", String::as_str);
     let mut samples = std::collections::BTreeMap::<String, Vec<u32>>::new();
@@ -361,7 +390,7 @@ pub fn review(a: &Files, month: Option<&str>) -> Result<String> {
             continue;
         }
         if r.id.starts_with("I-") {
-            lines.push(format!("Clarify {}", r.title));
+            lines.push(format!("Inbox: {}", r.title));
             continue;
         }
         if r.f("status") == "blocked" {
@@ -384,7 +413,7 @@ pub fn review(a: &Files, month: Option<&str>) -> Result<String> {
             }
         }
         if !r.f("target_frequency").is_empty() {
-            lines.push(format!("Protect {} {}", r.title, r.f("target_frequency")))
+            lines.push(format!("Target: {} {}", r.title, r.f("target_frequency")))
         }
         let repeated = a
             .iter()
@@ -400,7 +429,7 @@ pub fn review(a: &Files, month: Option<&str>) -> Result<String> {
             .count();
         if repeated >= 2 && r.id.starts_with("T-") {
             lines.push(format!(
-                "Review {} after {repeated} planned days. Split, shrink or defer?",
+                "{} remains open after {repeated} planned days",
                 r.title
             ))
         }
@@ -416,6 +445,5 @@ pub fn review(a: &Files, month: Option<&str>) -> Result<String> {
             ))
         }
     }
-    lines.push("Was recovery protected? Choose one outcome for next week.".into());
     Ok(lines.join("\n"))
 }

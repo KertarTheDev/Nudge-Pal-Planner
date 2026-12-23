@@ -49,6 +49,16 @@ A non-loopback server requires NUDGEPAL_REMOTE=yes. Public endpoints require HTT
 The selected provider sees planning context, conversation and tool results. Review the
 destination with each user before enabling it. Never enter personal secrets in records.
 
+For an optional OpenRouter test with fictional data and an already exported OPENROUTER_KEY,
+use these settings in a temporary shell.
+
+```sh
+export NUDGEPAL_MODEL=qwen/qwen4-35b-a3b
+export NUDGEPAL_URL=https://openrouter.ai/api/v1
+export NUDGEPAL_REMOTE=yes
+export NUDGEPAL_KEY="$OPENROUTER_KEY"
+```
+
 Start the interactive terminal and ask "What should I do next?" Review the permissions
 before approving. The model may propose edits. Review them and use /confirm or /cancel.
 No decisions persist from discussion alone. Conversation history is kept in process memory.
