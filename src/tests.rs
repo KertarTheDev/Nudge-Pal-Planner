@@ -546,3 +546,56 @@ fn legacy_timezone_direction_and_repair() {
     go(&mut a, "/profile Timezone=UTC+3");
     assert!(clock(&a).is_ok());
 }
+
+#[test]
+fn project_routine_is_independent_and_respects_shared_availability() {
+    let (_, mut a) = sample();
+    go(&mut a, "/profile Typical wake time=07:00");
+    go(&mut a, "/profile Typical sleep time=22:00");
+    go(
+        &mut a,
+        "/add PRJ Music club | available_windows=weekdays 17:00-21:00, weekends 14:00-21:00",
+    );
+    let p = rows(&a)[0].id.to_owned();
+    go(
+        &mut a,
+        &format!("/add T Rehearse concert | project={p} | estimate_min=60"),
+    );
+    let t = rows(&a)
+        .into_iter()
+        .find(|r| r.id.starts_with("T-"))
+        .unwrap()
+        .id
+        .to_owned();
+    go(&mut a, &format!("/edit {p} next_action_id {t}"));
+    go(
+        &mut a,
+        &format!(
+            "/add R Tune instruments | project={p} | cadence=every day | estimate_min=20 | preferred_windows=evening before bed"
+        ),
+    );
+    let before = a.clone();
+    let plan = go(&mut a, "/preview 2030-01-07");
+    assert_eq!(before, a);
+    assert!(
+        plan.lines()
+            .any(|l| l.starts_with("17:00-18:00") && l.contains("Rehearse concert")),
+        "{plan}"
+    );
+    assert!(
+        plan.lines().any(|l| l.starts_with("20:00-20:20")
+            && l.contains("Tune instruments")
+            && !l.contains(&t)),
+        "{plan}"
+    );
+    assert_eq!(plan.matches("Rehearse concert").count(), 1);
+    assert!(go(&mut a, "/preview 2030-01-12").contains("14:00-15:00"));
+    go(&mut a, &format!("/edit {t} available_windows 08:00-09:00"));
+    assert!(go(&mut a, "/preview 2030-01-07").contains("overflow Rehearse concert"));
+    go(&mut a, &format!("/done {p}"));
+    assert!(
+        rows(&a)
+            .iter()
+            .any(|r| r.id.starts_with("R-") && r.active())
+    );
+}

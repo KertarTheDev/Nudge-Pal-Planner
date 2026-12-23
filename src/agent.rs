@@ -129,6 +129,8 @@ const ADD_FIELDS: &[&str] = &[
     "next_due",
     "target_frequency",
     "preferred_windows",
+    "available_windows",
+    "session_type",
     "skip_policy",
     "project",
     "next_action_id",
@@ -153,6 +155,10 @@ fn schema(name: &str) -> Value {
         props[field] = json!({"type":"string","maxLength":500})
     }
     props["project"]["description"] = json!("Existing PRJ- ID only. Omit for goals.");
+    props["session_type"] = json!({"type":"string","enum":["routine","focus"],"description":"R only. Use focus only when the session explicitly works on the linked project next action. Other routines retain their own activity."});
+    props["available_windows"]["description"] = json!(
+        "Hard availability for the whole item or project. Only user-confirmed hours, for example weekdays 17:00-20:00, weekends 10:00-18:00."
+    );
     props["next_action_id"]["description"] = json!("Only for kind PRJ. Must be an existing T- ID.");
     props["estimate_min"] = json!({"type":"integer","minimum":1,"maximum":525600});
     props["priority"] = json!({"type":"string","enum":["P0","P1","P2","P3"]});

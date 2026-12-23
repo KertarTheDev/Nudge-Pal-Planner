@@ -43,3 +43,12 @@ time, with a bounded total worker count. Bind inline confirmations to a proposal
 account revision. The offline path must handle refused connections and failed inference
 after a staged change without saving or replaying the decision. Reconnect on demand.
 Include a temporary-workspace Git benchmark and a systemd user unit with both builds.
+
+## Project membership and time constraints
+
+A project link groups work. Only recurring focus sessions use the project's
+next action and consume its estimate. Independent routines retain their own
+duration, title and occurrence history. Completing a project blocks its focus
+sessions while leaving independent routines alone. A member must fit both
+its own available_windows and its project's available_windows. Preferences
+rank feasible slots and cannot override those limits.

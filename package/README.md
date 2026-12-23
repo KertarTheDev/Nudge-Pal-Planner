@@ -280,3 +280,22 @@ Enter a completion as /done ID 25 or /done ID@YYYY-MM-DD-02 10 for a second dail
 occurrence. The last number is actual minutes. Use skip_policy=skip missed to
 avoid automatic catch-up of overdue recurring work. Review exceptions manually
 when postponing onto an already occupied recurrence date.
+
+### Shared availability and project routines
+
+A routine can belong to a project without using the project's next action.
+Use session_type=routine for independent recurring work or session_type=focus
+to reserve time for the next action. For older records without session_type,
+the titles "Focus", "Focus session" and titles ending in " focus session"
+identify focus sessions. Review legacy titles when upgrading.
+
+Use /edit PROJECT_ID available_windows weekdays 17:00-21:00, weekends 10:00-18:00
+to record confirmed participant availability. Replace PROJECT_ID and the sample
+hours. Each block must fit entirely inside an allowed interval. A task can
+narrow its project's hours with the same field. Omitted days have no available
+slots. /now also checks availability.
+
+The preferred_windows field ranks times within those limits. It accepts time
+ranges, morning, afternoon, evening and "evening before bed". The last phrase
+prefers the last two hours before the profile sleep time, starting no earlier
+than 17:00. Use explicit available_windows for another person's actual hours.

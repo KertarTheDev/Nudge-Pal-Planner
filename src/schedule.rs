@@ -136,6 +136,9 @@ pub fn recommend(a: &Files, arg: &str) -> Result<String> {
             eligible(&all, *r)
                 && matches!(r.id.split('-').next(), Some("T" | "A"))
                 && estimate(*r, &learned) <= mins
+                && availability(&all, *r, today)
+                    .iter()
+                    .all(|ranges| fits(ranges, start, estimate(*r, &learned)))
                 && r.minutes() > 0
                 && !r
                     .f("earliest_start")
@@ -312,7 +315,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             !p.f("next_action_id").is_empty()
                 && all
                     .iter()
-                    .any(|s| s.id.starts_with("R-") && s.active() && s.f("project") == p.id)
+                    .any(|s| s.project_focus() && s.active() && s.f("project") == p.id)
         })
         .map(|p| p.f("next_action_id"))
         .collect();
@@ -519,7 +522,7 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                 continue;
             }
             let mut task = r;
-            if repeated && !r.f("project").is_empty() {
+            if r.project_focus() {
                 let Some(t) = all
                     .iter()
                     .find(|p| p.id == r.f("project") && p.active())
@@ -581,6 +584,22 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
             } else {
                 usize::MAX
             });
+            let mut required = availability(&all, r, d);
+            if task.id != r.id {
+                required.extend(availability(&all, task, d));
+            }
+            let preferred = if !r.f("preferred_windows").is_empty() {
+                r.f("preferred_windows")
+            } else {
+                task.f("preferred_windows")
+            };
+            let windows = preferred
+                .split(',')
+                .filter_map(|s| preference(s, end))
+                .collect::<Vec<_>>();
+            if !preferred.is_empty() && windows.is_empty() {
+                risks.push(format!("Check preferred time for {}", r.id));
+            }
             while requested > 0 {
                 let max_block = field(rules, "Maximum focused block")
                     .split_whitespace()
@@ -608,17 +627,15 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                     })
                     .and_then(|l| l.get(..5))
                     .and_then(minute);
-                let windows = task
-                    .f("preferred_windows")
-                    .split(',')
-                    .filter_map(window)
-                    .collect::<Vec<_>>();
                 let slot_for = |n: usize| {
                     free[..limit]
                         .windows(n)
                         .enumerate()
                         .skip(earliest)
-                        .filter(|(_, w)| w.iter().all(|b| *b))
+                        .filter(|(i, w)| {
+                            w.iter().all(|b| *b)
+                                && required.iter().all(|ranges| fits(ranges, *i, n))
+                        })
                         .min_by_key(|(i, _)| {
                             let period = match i {
                                 0..720 => "Morning",
@@ -645,6 +662,9 @@ pub fn plan(a: &mut Files, arg: &str, save: bool) -> Result<String> {
                     break;
                 }
                 let s = slot.unwrap();
+                if !windows.is_empty() && !fits(&windows, s, n) {
+                    risks.push(format!("Outside preferred time for {}", r.id));
+                }
                 let e = s + n;
                 free[s.saturating_sub(transition)..(e + transition).min(1440)].fill(false);
                 let id = if repeated { key.clone() } else { r.id.into() };
@@ -787,6 +807,64 @@ fn events(r: Row, d: NaiveDate) -> Result<Vec<(usize, usize)>> {
         ranges.push((0, e % 1440))
     }
     Ok(ranges)
+}
+
+type Window = (usize, usize);
+
+fn fits(ranges: &[Window], start: usize, duration: usize) -> bool {
+    ranges
+        .iter()
+        .any(|&(s, e)| s <= start && start.saturating_add(duration) <= e)
+}
+
+pub fn availability_window(text: &str) -> Option<(&str, Window)> {
+    let text = text.trim();
+    let (days, hours) = text.split_once(' ').unwrap_or(("daily", text));
+    if !matches!(days, "daily" | "weekdays" | "weekends") {
+        return None;
+    }
+    Some((days, window(hours)?))
+}
+
+// Ranges in one record are alternatives. A project and its members must all fit.
+fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Window>> {
+    let weekend = day.weekday().number_from_monday() > 5;
+    let project = item.f("project");
+    let parent = if project.is_empty() {
+        None
+    } else {
+        all.iter().find(|p| p.id == project).copied()
+    };
+    std::iter::once(item)
+        .chain(parent)
+        .filter_map(|r| {
+            let text = r.f("available_windows");
+            if text.is_empty() {
+                return None;
+            }
+            Some(
+                text.split(',')
+                    .filter_map(availability_window)
+                    .filter(|(days, _)| match *days {
+                        "weekdays" => !weekend,
+                        "weekends" => weekend,
+                        _ => true,
+                    })
+                    .map(|(_, hours)| hours)
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+fn preference(text: &str, sleep: usize) -> Option<Window> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "morning" => Some((0, 720)),
+        "afternoon" => Some((720, 1020)),
+        "evening" => Some((1020, sleep)),
+        "before bed" | "evening before bed" => Some((sleep.saturating_sub(120).max(1020), sleep)),
+        _ => window(text),
+    }
 }
 
 fn window(text: &str) -> Option<(usize, usize)> {

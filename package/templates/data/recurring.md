@@ -12,6 +12,8 @@ Use `cadence` for the recurrence rule. Use `target_frequency` only for a flexibl
 - status: active
 - priority: P2
 - project:
+- session_type:
+- available_windows:
 - cadence:
 - target_frequency:
 - preferred_windows:

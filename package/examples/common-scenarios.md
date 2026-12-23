@@ -42,6 +42,7 @@ Expected records:
 - notes: Plan as two 45-minute stages: sketch first, then annotate and revise.
 
 ### R-20260710-001 - Weather display focus session
+- session_type: focus
 
 - status: active
 - priority: P2

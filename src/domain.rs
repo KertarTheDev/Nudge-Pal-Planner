@@ -57,6 +57,20 @@ impl<'a> Row<'a> {
     pub fn active(&self) -> bool {
         matches!(self.f("status"), "active" | "")
     }
+    pub fn project_focus(&self) -> bool {
+        if !self.id.starts_with("R-") || self.f("project").is_empty() {
+            return false;
+        }
+        match self.f("session_type") {
+            "focus" => true,
+            "" => {
+                // Legacy focus records had only their title to distinguish them.
+                let title = self.title.trim().to_lowercase();
+                title == "focus" || title == "focus session" || title.ends_with(" focus session")
+            }
+            _ => false,
+        }
+    }
     pub fn minutes(&self) -> usize {
         self.f("remaining_min")
             .parse()
@@ -129,6 +143,10 @@ fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result
     if !target.is_empty() {
         let day = |d: &str| d.trim().parse::<NaiveDate>().is_ok();
         let valid = match key.to_lowercase().as_str() {
+            "session_type" => owner.starts_with("R-") && matches!(target, "focus" | "routine"),
+            "available_windows" => target
+                .split(',')
+                .all(|w| schedule::availability_window(w).is_some()),
             "priority" => matches!(target, "P0" | "P1" | "P2" | "P3"),
             "estimate_min" | "remaining_min" => target
                 .parse::<u32>()
@@ -282,7 +300,7 @@ pub fn done(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
     let title = r.title.to_owned();
     let related: Vec<_> = all
         .iter()
-        .filter(|t| t.f("next_action_id") == id || t.f("project") == id && t.id.starts_with("R-"))
+        .filter(|t| t.f("next_action_id") == id || t.f("project") == id && t.project_focus())
         .map(|r| r.id.to_owned())
         .collect();
     if id.starts_with("R-") || id.starts_with("A-") {
