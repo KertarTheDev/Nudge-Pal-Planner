@@ -6,9 +6,11 @@ use std::{
     io::IsTerminal,
     path::{Path, PathBuf},
 };
+mod activity;
 mod agent;
 mod constraints;
 mod domain;
+mod menu;
 mod planning;
 mod rolling;
 mod schedule;
@@ -65,7 +67,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
     let date = || clock(a).map(|now| now.date_naive());
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
-            + "\n/hour (next hour) /adjust busy|low MINUTES, defer MINUTES ID or clear\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
+            + "\n/track start, pause, resume or extend followed by ID\n/hour (next hour) /adjust busy|low|high MINUTES, place MINUTES CONTEXT, defer MINUTES ID or clear\n/reconsider (fresh planning review)\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
         "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
         "/add" => add(a, arg, date()?),
         "/inbox" => add(a, &format!("I {arg}"), date()?),
@@ -114,10 +116,18 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
                 return fail("Use /done for completion");
             }
             edit(a, id, k, v)?;
+            if k.eq_ignore_ascii_case("status")
+                && v != "active"
+                && let Some(key) = activity::running(a).filter(|s| activity::base(s) == id)
+            {
+                activity::log(a, &key, "pause");
+            }
             Ok(format!("Updated {id}"))
         }
-        "/done" => done(a, arg, date()?),
+        "/track" => activity::track(a, arg),
+        "/done" => activity::finish(a, arg, date()?),
         "/review" => review(a, None),
+        "/month" if arg.is_empty() => review(a, Some(&date()?.format("%Y-%m").to_string())),
         "/month" => review(a, Some(arg)),
         "/list" => {
             let items = rows(a)
@@ -154,6 +164,8 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
 }
 #[derive(Default)]
 struct Session {
+    prompt: Option<(String, i64, Option<[u8; 32]>)>,
+    guard: Option<[u8; 32]>,
     history: String,
     proposal_id: Option<i64>,
     pending: Option<(Files, Files, String)>,
@@ -169,8 +181,12 @@ impl Session {
         receipt: &str,
         authorized: impl Fn() -> Result<bool>,
     ) -> Result<String> {
+        let guard = self.guard.take();
         let repo = Repo::open(path)?;
         let before = repo.read()?;
+        if guard.is_some_and(|key| key != planning::revision(&before)) {
+            return fail("Stale action");
+        }
         if !receipt.is_empty()
             && !repo
                 .git(&[
@@ -208,6 +224,8 @@ impl Session {
                 return Ok("Reverted".into());
             }
             repo.save(&old, &new, &msg)?;
+            drop(repo);
+            planning::after_commit(path, &new);
             if field(
                 new.get("data/profile.md").map_or("", String::as_str),
                 "Temporary adjustments",
@@ -215,7 +233,6 @@ impl Session {
                 old.get("data/profile.md").map_or("", String::as_str),
                 "Temporary adjustments",
             ) {
-                drop(repo);
                 self.history.push_str("\nTemporary change saved.");
                 return Ok(format!(
                     "Saved\n{}",
@@ -241,17 +258,60 @@ impl Session {
         }
 
         let remote = !receipt.is_empty();
+        let view = if remote && planning::automatic() {
+            planning::local_view
+        } else {
+            planning::serve
+        };
         let mut repo = Some(repo);
-        let (reply, actions) = if input.starts_with("/adjust ") {
+        let (reply, actions) = if let Some(fields) = input.strip_prefix("/propose-add ") {
+            let msg = command(&mut a, &format!("/add {fields}"))?;
+            let mut actions = vec![format!("Create {fields}")];
+            if let Some(title) = fields
+                .split_once(' ')
+                .map(|(_, v)| v.split('|').next().unwrap().trim())
+                && let Some(id) = possible_match(&before, title)
+            {
+                actions.push(format!(
+                    "Possible duplicate of {id}. Confirm only for a separate item."
+                ))
+            }
+            (msg, actions)
+        } else if let Some(id) = input.strip_prefix("/propose-done ") {
+            let msg = command(&mut a, &format!("/done {id}"))?;
+            (msg.clone(), vec![format!("Complete {id}?")])
+        } else if let Some(id) = input.strip_prefix("/promote ") {
+            let title = rows(&a)
+                .into_iter()
+                .find(|r| r.id == id && matches!(r.id.split('-').next(), Some("I" | "S")))
+                .ok_or("Unknown note")?
+                .title
+                .to_owned();
+            if title.contains('|') {
+                return fail("Choose a plain title");
+            }
+            let msg = command(&mut a, &format!("/add T {title}"))?;
+            if msg.starts_with("Added") {
+                edit(&mut a, id, "status", "dropped")?;
+            }
+            (msg, vec![format!("Create task {title} and archive {id}")])
+        } else if input.starts_with("/adjust ") {
             let old = planning::today(path, &before).unwrap_or_default();
             let change = command(&mut a, input)?;
             drop(repo.take());
-            let next = planning::serve(path, &mut a, "/today")?;
+            let next = view(path, &mut a, "/today")?;
             let moved = planning::moved(path, &old, &a);
             (format!("{change}\n{moved}\n{next}"), vec![])
+        } else if input == "/reconsider" {
+            if !authorized()? {
+                return fail("Approval changed");
+            }
+            drop(repo.take());
+            planning::reconsider(path, &a)?;
+            (planning::serve(path, &mut a, "/today")?, vec![])
         } else if planning::is_request(input) {
             drop(repo.take());
-            (planning::serve(path, &mut a, input)?, vec![])
+            (view(path, &mut a, input)?, vec![])
         } else if input.starts_with('/')
             && input != "/constraints review"
             && (input != "/approve-model" || remote)
@@ -351,6 +411,8 @@ impl Session {
                         return fail("Approval changed");
                     }
                     repo.save(&before, &a, &msg)?;
+                    drop(repo);
+                    planning::after_commit(path, &a);
                 }
                 if routine {
                     format!("Saved. {proposed}\nUse /undo to revert.")

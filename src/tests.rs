@@ -998,3 +998,80 @@ fn rolling_spaces_weekly_practice_and_reports_incomplete_estimates() {
     );
     assert!(t.summary.contains("Partial: Large assignment"));
 }
+
+#[test]
+fn tracking_is_explicit_and_counts_only_active_time() {
+    let (_t, mut a) = live_sample();
+    go(&mut a, "/add T Sort beads | estimate_min=40");
+    let id = rows(&a)[0].id.to_owned();
+    go(&mut a, &format!("/track start {id}"));
+    assert!(command(&mut a, &format!("/track start {id}")).is_err());
+    let start = chrono::Utc::now() - chrono::Duration::minutes(10);
+    a.insert(
+        "data/activity-log.md".into(),
+        format!(
+            "- {} start {id}\n",
+            start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        ),
+    );
+    go(&mut a, "/adjust busy 30");
+    assert!(activity::history(&a)[id.as_str()].paused);
+    go(&mut a, "/adjust clear");
+    go(&mut a, &format!("/track resume {id}"));
+    go(&mut a, &format!("/track extend {id}"));
+    assert_eq!(activity::history(&a)[id.as_str()].extra, 15);
+    go(&mut a, &format!("/done {id}"));
+    assert!(activity::running(&a).is_none());
+    let c = &a["data/completed.md"];
+    assert!(c.contains("actual_min: 10") || c.contains("actual_min: 11"));
+}
+
+#[test]
+fn telegram_local_pages_and_captures() {
+    let (temp, a) = live_sample();
+    let path = temp.path();
+    let repo = Repo::open(path).unwrap();
+    repo.save(&repo.read().unwrap(), &a, "Menu fixture")
+        .unwrap();
+    drop(repo);
+    let mut s = Session::default();
+    let mut update = 0;
+    let mut send = |cmd: &str| {
+        update += 1;
+        menu::route(&mut s, path, cmd, &format!("[tg:1:{update}]"), || Ok(true)).unwrap()
+    };
+    for view in [
+        ":plan",
+        ":adjust",
+        ":review",
+        ":settings",
+        ":tasks",
+        ":capture",
+    ] {
+        for (_, cmd) in send(view).1.into_iter().flatten() {
+            if cmd.starts_with("/profile")
+                || matches!(
+                    cmd.as_str(),
+                    "/undo" | "/constraints review" | "/reconsider"
+                )
+            {
+                continue;
+            }
+            assert!(!send(&cmd).0.is_empty(), "{cmd}");
+        }
+    }
+    for (kind, text) in [
+        ("C", "2030-08-11 09:00 10:00 Photo class"),
+        ("reminder", "2030-08-11 07:00 Pack camera"),
+        ("R", "weekly Visit gallery"),
+        ("G", "Finish album"),
+        ("PRJ", "Collect landscapes"),
+        ("S", "Explore hillside"),
+        ("M", "Morning light"),
+    ] {
+        send(&format!(":ask capture {kind}"));
+        let result = send(text);
+        assert!(result.0.contains("/confirm or /cancel"), "{text}");
+        send("/cancel");
+    }
+}

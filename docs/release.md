@@ -42,3 +42,9 @@ For alpha.4 compare the next action, hour, today, tomorrow, week and monthly
 view. Check one-commit interruption handling and undo, weekly spacing, locks
 beyond the first week, constrained capacity and partial work. Reapprove the
 background model policy before running the Telegram service.
+
+For alpha.5 verify restore across separate processes with the model offline,
+rejection of stale controls and unconfirmed changes, two isolated accounts,
+capture, confirmation, pause, resume, postponement and explicit completion.
+Use private state permissions. Keep SQLite and Markdown outside the archive.
+Repeat local model approval for each workspace before restarting the bot.

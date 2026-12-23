@@ -12,10 +12,22 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-This guide covers **1.0.0-alpha.4**. Older ZIP releases use Kilo.
+This guide covers **1.0.0-alpha.5**. Older ZIP releases use Kilo.
 When upgrading an existing Linux installation, repeat /approve-model for each
 workspace after selecting your model and background settings. See the
 [upgrade guide](package/README.md#upgrade-from-alpha1).
+
+## Using Telegram
+
+Send `/start` after approval. Tap **What now?** to start, pause, finish or
+postpone an action. Use **Adjust** when your energy, location or free time
+changes. **My tasks** lets you select an item by title. **Planning** shows
+the next hour through the next 30 days. See the [menu guide](package/README.md#telegram-menus).
+
+The rolling plan survives restarts in a private local SQLite file per workspace.
+It contains readable task information. Keep application state protected alongside
+your private Git history. [Activity tracking](package/README.md#optional-activity-tracking)
+is optional. A timer never completes work automatically.
 
 ## Planning a realistic week
 

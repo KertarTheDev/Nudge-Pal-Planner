@@ -194,3 +194,13 @@ unconfirmed. Local integration tests cover reallocation, Git and undo.
 The model fixture checks that today, the next hour, a five-minute action,
 the week and tomorrow share the same pair of strategy and review calls,
 then a profile edit invalidates that pair. Native Pi operation is pending.
+
+## Alpha.5 tracking and continuity
+
+A fictional OpenRouter Qwen4 35B test at 100k scheduled both overdue tasks
+on day one and placed shared-flat drum practice at 18:00 on day two.
+Strategy and review used 1853 and 1925 completion tokens. The model proposed
+starting the requested invoice timer. The noninteractive test deliberately
+discarded the proposal. A separate process reused the reviewed forecast.
+The offline fixture checks reuse after interruption and invalidation on
+a strategic edit. The LAN model and actual Telegram menus need device tests.

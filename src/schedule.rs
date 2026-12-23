@@ -233,6 +233,17 @@ fn compute(
     let today = now.date_naive();
     let learned = medians(a);
     let mut all = rows(a);
+    let history = activity::history(a);
+    let active = history
+        .iter()
+        .find(|(_, entry)| entry.started.is_some())
+        .map(|(id, _)| activity::base(id));
+    let progress = |key: &str, r: Row| {
+        let n = estimate(r, &learned);
+        history
+            .get(key)
+            .map_or(n, |t| t.remaining(n, !r.f("remaining_min").is_empty()))
+    };
     all.sort_by_key(|r| rank(*r));
     let mut changed = Files::new();
     let mut planned = std::collections::HashMap::new();
@@ -322,6 +333,13 @@ fn compute(
             rank(*r),
         )
     });
+    if rolling
+        && let Some(id) = active
+        && let Some(i) = all.iter().position(|r| r.id == id)
+    {
+        let action = all.remove(i);
+        all.insert(0, action);
+    }
     let mut pending: std::collections::HashSet<_> =
         all.iter().filter(|r| r.active()).map(|r| r.id).collect();
     while !all.is_empty() {
@@ -350,7 +368,7 @@ fn compute(
     let mut remaining: std::collections::HashMap<_, _> = all
         .iter()
         .filter(|r| r.id.starts_with("T-"))
-        .map(|r| (r.id, estimate(*r, &learned)))
+        .map(|r| (r.id, progress(r.id, *r)))
         .collect();
     let transition = field(profile, "Transition minutes")
         .parse::<usize>()
@@ -580,8 +598,12 @@ fn compute(
                 let last = served.get(r.id).copied();
                 let group = r.f("project");
                 (
+                    active != Some(r.id),
                     last,
                     share.get(group).copied().unwrap_or(0usize),
+                    advice.offered.get(r.id).copied(),
+                    changes.high > start && r.f("energy") != "high",
+                    advice.anchor(r.id, d, start).is_none() && i < 7,
                     priority[r.id],
                     advice.order(*r),
                 )
@@ -729,7 +751,7 @@ fn compute(
             }
             let left = remaining.entry(task.id).or_insert(estimate(task, &learned));
             if repeated && task.id == r.id {
-                *left = estimate(r, &learned)
+                *left = progress(&key, r)
             }
             if *left == 0 {
                 continue;
@@ -772,7 +794,8 @@ fn compute(
             {
                 continue;
             }
-            let protected = priority[task.id] <= 2
+            let protected = active == Some(r.id)
+                || priority[task.id] <= 2
                 || urgent(task, d)
                 || (rolling
                     && bounds
@@ -782,7 +805,7 @@ fn compute(
                 risks.push(format!("Deferred {} for a later day", task.id));
                 continue;
             }
-            let mut requested = (*left).min(if repeated {
+            let mut requested = (*left).min(if repeated && task.id != r.id {
                 estimate(r, &learned)
             } else {
                 usize::MAX
@@ -839,16 +862,18 @@ fn compute(
                     }
                     _ => 1440,
                 };
-                let previous = a
-                    .get(&format!("schedule/{d}.md"))
-                    .and_then(|v| {
-                        v.lines().find(|l| {
-                            l.split_whitespace()
-                                .any(|x| x == task.id || x.starts_with(&format!("{}@", r.id)))
+                let previous = advice.anchor(r.id, d, earliest.max(start)).or_else(|| {
+                    a.get(&format!("schedule/{d}.md"))
+                        .and_then(|v| {
+                            v.lines().find(|l| {
+                                l.split_whitespace()
+                                    .any(|x| x == task.id || x.starts_with(&format!("{}@", r.id)))
+                            })
                         })
-                    })
-                    .and_then(|l| l.get(..5))
-                    .and_then(minute);
+                        .and_then(|l| l.get(..5))
+                        .and_then(minute)
+                });
+                let i_day = i;
                 let suitable = |s, n| suggested.iter().all(|ranges| fits(ranges, s, n));
                 let slot_for = |n: usize, limit: usize| {
                     free[..limit]
@@ -876,11 +901,18 @@ fn compute(
                             };
                             let outside = !windows.is_empty()
                                 && !windows.iter().any(|(s, e)| i >= s && *i + n <= *e);
+                            let distance = previous.map_or(*i, |v| v.abs_diff(*i));
+                            let running = active == Some(r.id);
+                            let near = i_day == 0 && previous.is_some_and(|s| s < start + 120);
                             (
+                                if running { *i } else { 0 },
+                                changes.high > start && need == Some("high") && *i >= changes.high,
                                 !suitable(*i, n),
+                                near && distance > 0,
                                 outside,
+                                i_day == 0 && previous.is_some() && distance > 0,
                                 mismatch,
-                                previous.map_or(*i, |v| v.abs_diff(*i)),
+                                if i_day < 7 { distance } else { *i },
                             )
                         })
                         .map(|(i, _)| i)

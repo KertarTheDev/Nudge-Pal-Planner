@@ -81,6 +81,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -587,14 +588,16 @@ dependencies = [
 
 [[package]]
 name = "nudgepal"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 dependencies = [
  "chrono",
  "chrono-tz",
  "fs2",
  "rusqlite",
  "ruste",
+ "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "ureq",
 ]

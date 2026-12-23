@@ -19,9 +19,9 @@ facts despite output checks. Keep sensitive data in a separate terminal-only wor
 History, queues and repositories are unencrypted on the host. Test with fictional data
 and keep backups. Do not rely on the alpha for safety-critical reminders.
 
-## Alpha.4 rolling planning
+## Alpha.5 rolling planning and Telegram
 
-- All live views share one in-memory allocation over 30 days. Test midnight,
+- All live views share one recoverable allocation over 30 days. Test midnight,
   clock transitions, long sessions, alert volume and frequent account changes
   with the actual Pi and LAN server. Compare background cost on large accounts.
 - Ranking and placement are greedy. They can miss feasible rearrangements.
@@ -29,6 +29,17 @@ and keep backups. Do not rely on the alpha for safety-critical reminders.
   and starvation under sustained overload. Missed deadlines and unmet targets
   require user review. Model preferences remain provisional.
 - Terminal sessions recompute on demand. An unattended Telegram service
-  maintains the live plan. A restart rebuilds derived state from Git and can
-  produce different advice. Extended date ranges outside the live horizon
+  maintains the live plan. A matching cache survives restarts. Losing it
+  can change prior placements and optional rotation. Extended date ranges outside the live horizon
   use separate explicit planning.
+
+- Verify new menus with two live accounts, interrupted guided input, expired
+  buttons, an overnight running timer and upgrades on a physical Pi. Menu
+  tests currently simulate private Telegram updates. Guided input and
+  pending proposals are session state. Both are lost on restart.
+- Measure SD card writes and latency under multiple accounts and long
+  histories. Reuse matching allocations and recent judgment where possible.
+  Schedule changes still run a full 30-day feasibility pass. Previous
+  placements and draft alternatives are hints, with no guarantee of an
+  optimal or starvation-free allocation. Check estimates against tracked
+  sessions and repeated deferrals. A passed slot is never completion.

@@ -10,6 +10,7 @@ pub struct DayChanges {
     pub busy: usize,
     context: Option<(String, usize)>,
     low: usize,
+    pub high: usize,
     deferred: HashMap<String, usize>,
 }
 impl DayChanges {
@@ -56,6 +57,7 @@ impl Changes {
             match kind.as_str() {
                 "busy" => result.busy = m,
                 "low" => result.low = m,
+                "high" => result.high = m,
                 name if name.starts_with("context:") => {
                     result.context = Some((name[8..].into(), m))
                 }
@@ -75,8 +77,13 @@ pub fn adjust(a: &mut Files, arg: &str) -> Result<String> {
         changes.0.clear();
         "Cleared temporary adjustments".into()
     } else {
+        let place;
         let (kind, n) = match args.as_slice() {
-            [k @ ("low" | "busy"), n] => (*k, *n),
+            ["place", n, context] if !context.contains(';') => {
+                place = format!("context:{context}");
+                (place.as_str(), *n)
+            }
+            [k @ ("low" | "busy" | "high"), n] => (*k, *n),
             ["defer", n, id]
                 if rows(a).iter().any(|r| {
                     r.active()
@@ -93,10 +100,26 @@ pub fn adjust(a: &mut Files, arg: &str) -> Result<String> {
             return fail("Choose 1 to 1440 minutes");
         }
         let end = now + Duration::minutes(n);
-        changes.0.retain(|(k, _)| k != kind);
+        changes.0.retain(|(k, _)| {
+            k != kind
+                && !(matches!(kind, "low" | "high") && matches!(k.as_str(), "low" | "high"))
+                && !(kind.starts_with("context:") && k.starts_with("context:"))
+        });
         changes.0.push((kind.into(), end));
         format!("Temporary {kind} until {}", end.format("%Y-%m-%d %H:%M"))
     };
+    if let ["defer", _, id] = args.as_slice() {
+        let active = activity::running(a);
+        let key = active
+            .as_deref()
+            .filter(|key| activity::base(key) == *id)
+            .unwrap_or(id);
+        activity::log(a, key, "defer");
+    } else if args.first() == Some(&"busy")
+        && let Some(key) = activity::running(a)
+    {
+        activity::log(a, &key, "pause");
+    }
     let value = changes
         .0
         .iter()
@@ -113,12 +136,12 @@ pub fn adjust(a: &mut Files, arg: &str) -> Result<String> {
     Ok(msg)
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Timeline {
-    first: NaiveDate,
+    pub first: NaiveDate,
     pub days: Vec<String>,
     pub summary: String,
-    alerts: Vec<String>,
+    pub alerts: Vec<String>,
 }
 fn block(line: &str) -> Option<(usize, usize, &str)> {
     let mut words = line.trim_start_matches("[locked] ").split_whitespace();
@@ -133,6 +156,7 @@ impl Timeline {
         let mut alerts = Vec::new();
         let mut placed = HashMap::new();
         let mut assigned = HashMap::<&str, usize>::new();
+        let history = activity::history(a);
         let mut totals = [0; 5];
         for (i, text) in days.iter().enumerate() {
             for line in text.lines() {
@@ -208,13 +232,16 @@ impl Timeline {
                 continue;
             };
             let date = first + Duration::days(i as i64);
-            if assigned[r.id] < r.minutes()
+            let required = history.get(r.id).map_or(r.minutes(), |t| {
+                t.remaining(r.minutes(), !r.f("remaining_min").is_empty())
+            });
+            if assigned[r.id] < required
                 && (!r.f("remaining_min").is_empty() || !r.f("estimate_min").is_empty())
             {
                 alerts.push(format!(
                     "Partial: {} {} min still needed",
                     r.title,
-                    r.minutes() - assigned[r.id]
+                    required - assigned[r.id]
                 ));
             }
             let late = due.is_some_and(|d| {
@@ -277,6 +304,19 @@ impl Timeline {
         changes.truncate(6);
         changes.join("\n")
     }
+    pub fn slots(&self) -> HashMap<String, Vec<(NaiveDate, usize, usize)>> {
+        let mut out = HashMap::new();
+        for (i, day) in self.days.iter().enumerate() {
+            for (s, e, key) in day.lines().filter_map(block) {
+                if !key.starts_with("C-") {
+                    out.entry(key.split('@').next().unwrap().to_string())
+                        .or_insert_with(Vec::new)
+                        .push((self.first + Duration::days(i as i64), s, e));
+                }
+            }
+        }
+        out
+    }
     pub fn week(&self) -> String {
         self.days[..7].join("\n\n")
     }
@@ -295,6 +335,18 @@ impl Timeline {
         let end = (start + n).min(1440);
         let profile = a.get("data/profile.md").map_or("", String::as_str);
         let busy = Changes::read(profile, now).day(self.first).busy;
+        if !hour
+            && let Some(key) = activity::running(a)
+            && let Some(r) = rows(a)
+                .into_iter()
+                .find(|r| r.id == activity::base(&key) && r.active())
+        {
+            let minutes = activity::history(a)[key.as_str()].minutes(now.timestamp());
+            return Ok(format!(
+                "Running {key} {} ({minutes} min). Pause or finish before switching.",
+                r.title
+            ));
+        }
         let mut lines = vec![];
         if busy > start {
             lines.push(format!("Unavailable until {}", schedule::time(busy)))
@@ -408,7 +460,19 @@ impl Timeline {
                     }
                     for (offset, day) in slice.iter().enumerate() {
                         let day_date = date + Duration::days(offset as i64);
-                        a.insert(format!("schedule/{day_date}.md"), day.clone());
+                        let dest = format!("schedule/{day_date}.md");
+                        for (_, _, id) in day
+                            .lines()
+                            .filter_map(block)
+                            .filter(|(_, _, id)| !id.starts_with("C-"))
+                        {
+                            if !a.get(&dest).is_some_and(|text| {
+                                text.lines().filter_map(block).any(|(_, _, old)| old == id)
+                            }) {
+                                activity::log(a, id, "slot");
+                            }
+                        }
+                        a.insert(dest, day.clone());
                         for id in day
                             .lines()
                             .filter_map(block)

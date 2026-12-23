@@ -99,6 +99,58 @@ The bot does not stream tool traces. Notifications are opt-in via a record field
 `remind=2030-05-01 14:00` in local time. Delivery is limited to 08:00-22:00 and expires
 after five minutes. Do not rely on this alpha for essential reminders.
 
+## Telegram menus
+
+Send /start or /menu after approval. Most replies carry a keyboard. Select
+Menu to return. Buttons are one-use, account-specific and expire in ten
+minutes. Tapping an expired button opens a fresh menu. If the workspace
+changed, select the item again. You can also type a request at any time
+outside a guided input. Tap Menu to leave an input first.
+
+| Button | Use |
+| --- | --- |
+| What now? | See the current action. Choose a timer, Done, Something else, Postpone or Limited time. |
+| Today | See the full day and the first planning warning. |
+| Capture | Enter a note, task, project, goal, event, routine, reminder, preference or someday idea. Describe to model accepts free text. |
+| Adjust | Set low or high energy, an interruption, a delay or a new location. Add a commitment, clear adjustments or undo. |
+| Planning | See the hour, today, tomorrow, calendar weeks, next seven days, 30 days, deadlines and conflicts. Reconsider plan requests fresh model judgment. |
+| My tasks | Search titles and browse by urgency, status or type. Tap a title to change priority, record progress or select another available action. |
+| Review | Check the week, current month, overdue work, conflicts and constraints. Ask model requests a review of constraints. |
+| Settings | Change timezone, toggle block alerts, browse preferences, undo or open help. |
+
+For example, choose Capture, Task and send a title. Check the proposal and
+any duplicate warning before tapping Confirm. Quick note saves directly.
+To replace an impractical action choose Something else to defer it for 30
+minutes, or Postpone to select a duration. Unknown holds the next 24 hours.
+Free earlier clears **all** temporary adjustments. Until uses local time.
+Messages and requested results, including button titles, are visible to
+Telegram. The model runs on the configured endpoint. Retrieved context,
+tool transcripts and drafts stay out of chat.
+
+## Optional activity tracking
+
+Choose Start on an item. Pause stops its clock. Resume continues it.
+Only one activity runs at a time. An interruption pauses the current
+timer. Postponing a running item also pauses it. Timers continue across
+restarts until stopped. Use Done only when the item is actually finished.
+
+Terminal equivalents use the task or dated occurrence ID from the plan.
+
+```text
+/track start ID
+/track pause ID
+/track resume ID
+/track extend ID
+/done ID
+```
+
+Extend adds 15 minutes to the planned effort. Paused time spent working
+reduces estimated effort unless you set remaining_min explicitly. Use
+/done ID MINUTES to override the tracked duration. Tracking, postponements
+and saved schedule slots are decisions recorded in data/activity-log.md in
+the private Git workspace. Review reports postponements, saved slots and
+time since recorded progress. Untracked work can still be marked done.
+
 ## Optional review and notifications
 
 Use /month 2030-05 to see a strategic outline and /review to find blocked projects,
@@ -217,8 +269,9 @@ environment file. For troubleshooting use `journalctl --user -u nudgepal.service
   fallback provider receives the request. The next request retries automatically.
   Connection attempts have a four-second connect limit. An unresponsive connected
   model can take up to NUDGEPAL_TIMEOUT seconds per exchange (5 to 600, default 120).
-- /inbox, /review and reminder delivery remain local. Forecast commands
-  try the approved model first and fall back to local scheduling.
+- /inbox, /review and reminder delivery remain local. With automatic background
+  review enabled, ordinary Telegram planning buttons use the local allocation
+  immediately. Terminal requests and Reconsider plan can contact the model.
   Telegram itself needs Internet access. A down Pi cannot send an outage notice.
 - Two workers are enabled by default (range 1 to 8). Each account runs in order.
   Reminders and outgoing delivery run separately. Most commands expire after 15
@@ -324,6 +377,8 @@ the proposed change and confirm. These direct commands also work offline.
 ```text
 /adjust busy 60
 /adjust low 90
+/adjust high 45
+/adjust place 120 office
 /adjust defer 45 TASK_ID
 /adjust clear
 ```
@@ -343,12 +398,23 @@ preserved. Explicit spans outside the 30 days use separate date-range planning.
 The scheduler is greedy. Check risks and adjust estimates when needed.
 
 The Telegram worker checks active repositories on startup and every minute
-after each pass. It recomputes on change, local date rollover, restart or
-hourly expiry. The terminal computes on demand. Derived plans stay in memory.
+after each pass. The terminal computes on demand. A matching plan can be
+restored for up to an hour on the same local date. Inbox-only changes reuse
+the allocation. Tracking and temporary changes recheck feasibility with
+recent advice. Strategic changes trigger a new review. /reconsider discards
+the stored forecast and requests a fresh one. Near-term slots receive
+stronger preference than later dates. New constraints can move them.
+
+The SQLite files in `$XDG_STATE_HOME/nudgepal-forecasts` (default under
+`~/.local/state`) contain unencrypted titles, times, recent model advice,
+candidate slots and warnings. Protect this directory like your workspace.
+These files can be removed with the service stopped. The next request
+rebuilds the plan, losing continuity and previous opportunity information.
+A missing or unwritable cache can reduce planning continuity.
 The worker uses the same allocation for enabled reminders. Background refresh
 alone never sends messages or creates Git commits.
 
-**Privacy change in alpha.4**: once approved, the configured model can receive
+Once approved, the configured model can receive
 context without a chat request. Two read-only calls assess priorities and
 review the week against 30-day workload. To disable unattended inference
 set `NUDGEPAL_BACKGROUND=no` before /approve-model and use the same settings at
@@ -380,7 +446,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 and alpha.3 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2, alpha.3 and alpha.4 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.

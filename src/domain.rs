@@ -459,7 +459,11 @@ pub fn similar(a: &Files, query: &str) -> Result<Vec<String>> {
 
 pub fn review(a: &Files, month: Option<&str>) -> Result<String> {
     let heading = month.map_or_else(|| "Weekly review".into(), |m| format!("Monthly focus {m}"));
-    let facts = review_facts(a, month)?;
+    let mut facts = review_facts(a, month)?;
+    let tracked = activity::review(a);
+    if !tracked.is_empty() {
+        facts += &format!("\n{tracked}")
+    }
     Ok(format!(
         "{heading}\n{facts}\nWas recovery protected? Choose one outcome for next week."
     ))

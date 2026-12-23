@@ -179,7 +179,7 @@ const TOOLS: [(&str, &str); 5] = [
     ),
     (
         "edit",
-        "Set one field on an existing ID, or id=profile for a profile key. available_windows uses comma-separated ranges e.g. weekdays 17:00-21:00, weekends 00:00-24:00. Use remind for YYYY-MM-DD HH:MM. Use check for checklist progress.",
+        "Set one field on an existing ID, or id=profile for a profile key. available_windows uses comma-separated ranges e.g. weekdays 17:00-21:00, weekends 00:00-24:00. Use remind for YYYY-MM-DD HH:MM. Use check for checklist progress. Use tracking with start, pause, resume or extend for explicit timers.",
     ),
     (
         "done",
@@ -276,6 +276,8 @@ pub(crate) fn operation(name: &str, args: &Value) -> Result<(String, String)> {
             let v = args["value"].as_str().ok_or("Missing value")?;
             if id == "profile" && !key.trim().is_empty() && !key.contains(['=', ':']) {
                 ("profile", format!("{key}={v}"))
+            } else if key == "tracking" && matches!(v, "start" | "pause" | "resume" | "extend") {
+                ("track", format!("{v} {id}"))
             } else if FIELDS.contains(&key) {
                 ("edit", format!("{id} {key} {v}"))
             } else {
@@ -574,7 +576,7 @@ pub(crate) fn background<'a>(
             append(&mut out, v, strategy)
         }
     }
-    let facts = review_facts(a, None)?;
+    let facts = format!("{}\n{}", review_facts(a, None)?, activity::review(a));
     for line in facts
         .lines()
         .filter(|l| !l.starts_with("Goal: ") && !l.starts_with("Inbox: "))

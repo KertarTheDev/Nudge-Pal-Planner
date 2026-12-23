@@ -116,4 +116,10 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
     server.server_close()
     assert "currently unavailable" in run("Server down").stderr
     assert "Buy suitcase" in run("/list").stdout and old == head()
-    assert "no model review" in run("/preview tomorrow").stdout and head()==old
+    resumed=run("/preview tomorrow")
+    assert "Previously reviewed" in resumed.stdout and "16:00-16:15" in resumed.stdout, resumed
+    assert head()==old
+    assert run("/adjust low 60").returncode==0
+    assert "Previously reviewed" in run("/today").stdout
+    assert run("/profile Morning=medium").returncode==0
+    assert "no model review" in run("/preview tomorrow").stdout

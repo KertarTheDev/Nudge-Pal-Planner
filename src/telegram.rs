@@ -121,26 +121,40 @@ impl Bot {
         Ok(result["result"].clone())
     }
     fn buttons(&self, id: i64, rev: i64, msg: &str, uid: i64) -> Result<Value> {
-        let mut buttons = vec![];
-        for (name, cmd) in if msg.contains("/confirm or /cancel") {
-            vec![("Confirm", "/confirm"), ("Cancel", "/cancel")]
+        let layout = self
+            .db
+            .query_row(
+                "SELECT layout FROM deliveries WHERE uid=? AND id=? AND revision=?",
+                params![uid, id, rev],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        let keys: menu::Keys = if let Some(raw) = layout {
+            serde_json::from_str(&raw)?
+        } else if msg.contains("/confirm or /cancel") {
+            vec![vec![
+                ("Confirm".into(), "/confirm".into()),
+                ("Cancel".into(), "/cancel".into()),
+            ]]
         } else {
-            vec![
-                ("Now", "/now"),
-                ("Today", "/today"),
-                ("Review", "/review"),
-                ("Help", "/help"),
-            ]
-        } {
-            let cmd = if matches!(cmd, "/confirm" | "/cancel") {
-                format!("{cmd}@{uid}")
-            } else {
-                cmd.into()
-            };
-            let token:String=self.db.query_row("INSERT INTO buttons VALUES(lower(hex(randomblob(16))),?,?,?,unixepoch()+600) RETURNING token",params![id,rev,cmd],|r|r.get(0))?;
-            buttons.push(json!({"text":name,"callback_data":token}));
+            menu::home()
+        };
+        let mut buttons = vec![];
+        for row in keys {
+            let mut items = vec![];
+            for (name, cmd) in row {
+                let cmd = if matches!(cmd.as_str(), "/confirm" | "/cancel") {
+                    format!("{cmd}@{uid}")
+                } else {
+                    cmd
+                };
+                let token:String=self.db.query_row("INSERT INTO buttons VALUES(lower(hex(randomblob(16))),?,?,?,unixepoch()+600) RETURNING token",params![id,rev,cmd],|r|r.get(0))?;
+                items.push(json!({"text":name,"callback_data":token}));
+            }
+            buttons.push(items)
         }
-        Ok(json!({"inline_keyboard":[buttons]}))
+        Ok(json!({"inline_keyboard":buttons}))
     }
     fn callback(&self, cb: &Value) -> Result<Option<Value>> {
         let Some(id) = cb["from"]["id"].as_i64() else {
@@ -187,11 +201,20 @@ impl Bot {
     fn enqueue(&self, event: &Value) -> Result<()> {
         let update = event["update_id"].as_i64().ok_or("Bad update")?;
         let cb = &event["callback_query"];
-        let mapped = self.callback(cb)?;
+        let mut mapped = self.callback(cb)?;
+        let expired = mapped.is_none();
+        if expired && cb["data"].is_string() {
+            let refresh = json!({"message":{"from":cb["from"],"chat":cb["message"]["chat"],"date":chrono::Utc::now().timestamp(),"text":"/menu"}});
+            if let Some((id, _)) = verified(&refresh)
+                && self.account(id)?.is_some()
+            {
+                mapped = Some(refresh)
+            }
+        }
         if let Some(q) = cb["id"].as_str() {
             let mut payload = json!({"callback_query_id":q});
-            if mapped.is_none() {
-                payload["text"] = json!("Expired button. Send the command again.")
+            if expired {
+                payload["text"] = json!("This button expired. Refreshing the menu.")
             }
             let _ = self.call("answerCallbackQuery", payload);
         }
@@ -233,10 +256,9 @@ impl Bot {
                     .map(|(_, s)| s)
                     .unwrap_or_default();
                 let age = chrono::Utc::now().timestamp() - stamp;
-                let reply = if text == "/start" {
-                    "Welcome to NudgePal. This is a cloud chat. Send a planning request or /help. Set /profile Timezone=Area/City.".into()
-                } else if age > 900 && !text.starts_with("/inbox ") {
-                    "Old request expired. Please send again.".into()
+                let mut keys = menu::home();
+                let reply = if age > 900 && !text.starts_with("/inbox ") {
+                    "Old request expired. Choose an action.".into()
                 } else {
                     let (cmd, proposal) = text
                         .split_once('@')
@@ -252,13 +274,15 @@ impl Bot {
                     } else {
                         let receipt = format!("[tg:{id}:{update}]");
                         let authorized = || Ok(self.account(id)?.is_some_and(|(_, v)| v == rev));
-                        match session.run_checked(&path,cmd,&receipt,authorized){
-                            Ok(reply)=>reply,
+                        match menu::route(&mut session,&path,cmd,&receipt,authorized){
+                            Ok((reply,layout))=>{keys=layout;reply},
                             Err(err)=>match err.to_string().as_str(){
                                 agent::OFFLINE=>agent::OFFLINE.into(),
                                 agent::SETUP=>agent::SETUP.into(),
                                 "No pending decision"=>"No pending decision. Send the request again.".into(),
-                                _=>"Request could not be completed. Check /help or contact the local administrator.".into()
+                                "Pause the running activity first"=>"Pause the running activity first.".into(),
+                                "Confirm or cancel the pending decision first"=>"Confirm or cancel the pending change first.".into(),
+                                _=>"Invalid input or unavailable action. Choose an option to try again.".into()
                             }
                         }
                     }
@@ -279,7 +303,7 @@ impl Bot {
                         )?;
                     }
                     self.sessions.lock().unwrap().insert(id, (rev, session));
-                    self.db.execute("INSERT OR IGNORE INTO deliveries(uid,id,revision,body,status) VALUES(?,?,?,?,'ready')",params![update,id,rev,reply])?;
+                    self.db.execute("INSERT OR IGNORE INTO deliveries(uid,id,revision,body,status,layout) VALUES(?,?,?,?,'ready',?)",params![update,id,rev,reply,serde_json::to_string(&keys)?])?;
                 }
             }
             Ok(())
@@ -578,6 +602,13 @@ fn database(root: &Path) -> Result<Connection> {
  CREATE TABLE IF NOT EXISTS cursor(slot INTEGER PRIMARY KEY,offset INTEGER,stamp INTEGER);
  CREATE TABLE IF NOT EXISTS deliveries(uid INTEGER PRIMARY KEY,id INTEGER,revision INTEGER,body TEXT,status TEXT);
  CREATE TABLE IF NOT EXISTS sent(id INTEGER,revision INTEGER,item TEXT,stamp TEXT,PRIMARY KEY(id,revision,item,stamp));")?;
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('deliveries') WHERE name='layout')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        db.execute("ALTER TABLE deliveries ADD COLUMN layout TEXT", [])?;
+    }
     for column in ["attempts", "retry_at", "sent_chunks", "expires"] {
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('deliveries') WHERE name=?)",
@@ -734,6 +765,10 @@ fn private_delivery() {
     }
     let event = |id: i64, n: i64, text: &str| json!({"update_id":n,"message":{"from":{"id":id,"is_bot":false},"chat":{"id":id,"type":"private"},"date":chrono::Utc::now().timestamp(),"text":text}});
     bot.process(&event(3, 1, "/add T Unapproved")).unwrap();
+    use chrono::Timelike;
+    let offset = (10 - chrono::Utc::now().hour() as i32 + 12).rem_euclid(24) - 12;
+    bot.process(&event(1, 0, &format!("/profile Timezone=GMT{offset:+}")))
+        .unwrap();
     bot.process(&event(1, 2, "/add T Private | notes=HIDDEN"))
         .unwrap();
     bot.process(&event(2, 3, "/list")).unwrap();
@@ -829,4 +864,95 @@ fn private_delivery() {
         .execute("UPDATE accounts SET active=0 WHERE id=1", [])
         .unwrap();
     assert!(bot.callback(&json!({"from":{"id":1,"is_bot":false},"message":{"chat":{"id":1,"type":"private"}},"data":buttons["inline_keyboard"][0][0]["callback_data"]})).unwrap().is_none());
+}
+
+#[test]
+fn private_navigation() {
+    let temp = tempfile::tempdir().unwrap();
+    let bot = Bot {
+        home: temp.path().into(),
+        db: database(temp.path()).unwrap(),
+        token: String::new(),
+        sessions: Default::default(),
+    };
+    for id in [1, 2] {
+        let path = temp.path().join(id.to_string());
+        drop(Repo::open(&path).unwrap());
+        bot.db
+            .execute(
+                "INSERT INTO accounts VALUES(?,?,1,1)",
+                params![id, path.to_str()],
+            )
+            .unwrap();
+    }
+    let send = |id: i64, n: i64, text: &str| {
+        let user = json!({"id":id,"is_bot":false});
+        let chat = json!({"id":id,"type":"private"});
+        let event = if let Some(token) = text.strip_prefix('#') {
+            json!({"update_id":n,"callback_query":{"from":user,"message":{"chat":chat},"data":token}})
+        } else {
+            json!({"update_id":n,"message":{"from":user,"chat":chat,"date":chrono::Utc::now().timestamp(),"text":text}})
+        };
+        bot.process(&event).unwrap();
+        let body: String = bot
+            .db
+            .query_row("SELECT body FROM deliveries WHERE uid=?", [n], |r| r.get(0))
+            .unwrap();
+        let keys = bot.buttons(id, 1, &body, n).unwrap();
+        (body, keys)
+    };
+    let token = |(body, keys): &(String, Value), label: &str| {
+        for row in keys["inline_keyboard"].as_array().unwrap() {
+            for key in row.as_array().unwrap() {
+                if key["text"].as_str().unwrap().contains(label) {
+                    return format!("#{}", key["callback_data"].as_str().unwrap());
+                }
+            }
+        }
+        panic!("Missing {label} on {body}");
+    };
+    let mut page = send(1, 1, "/start");
+    for (n, label) in [
+        "Capture",
+        "Task",
+        "=Polish lantern",
+        "Confirm",
+        "My tasks",
+        "Active",
+        "Polish lantern",
+        "Start",
+        "Pause",
+        "Resume",
+        "Postpone",
+        "15 min",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let value = label
+            .strip_prefix('=')
+            .map(str::to_string)
+            .unwrap_or_else(|| token(&page, label));
+        if *label == "Start" {
+            assert!(send(2, 50, &value).0.contains("Choose an action"));
+        }
+        page = send(1, n as i64 + 2, &value);
+        if *label == "Start" {
+            assert!(send(1, 51, &value).0.contains("Choose an action"));
+        }
+    }
+    let a = Repo::open(&temp.path().join("1")).unwrap().read().unwrap();
+    assert!(activity::running(&a).is_none());
+    assert_eq!(activity::history(&a).values().next().unwrap().deferred, 1);
+    assert!(rows(&Repo::open(&temp.path().join("2")).unwrap().read().unwrap()).is_empty());
+    let mut page = send(1, 52, "/menu");
+    for (i, label) in ["My tasks", "Active", "Polish lantern"].iter().enumerate() {
+        page = send(1, 53 + i as i64, &token(&page, label));
+    }
+    let stale = token(&page, "Done");
+    send(1, 56, "/inbox spare bulb");
+    assert!(send(1, 57, &stale).0.contains("Plan changed"));
+    let old = token(&page, "Resume");
+    bot.db.execute("UPDATE buttons SET expires=0", []).unwrap();
+    assert!(send(1, 58, &old).0.contains("Choose an action"));
 }

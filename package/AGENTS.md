@@ -38,6 +38,10 @@ Use the current rolling allocation for every decision. The day, hour, now and
 outlook are views of one plan. Do not suggest enabling forecasting. Distinguish
 a temporary change from a permanent habit. For an explicit interruption use
 edit with id profile, field Adjustment and value "busy MINUTES", "low MINUTES",
-"defer MINUTES ID" or "clear". If timing is unknown ask one short question.
+"high MINUTES", "place MINUTES CONTEXT", "defer MINUTES ID" or "clear". If timing is unknown ask one short question.
 For a known future commitment use add C. Check the revised plan before reporting
 a replacement. Never mark displaced work completed. Report endangered deadlines.
+
+Use edit with field tracking and the item or occurrence ID only on an explicit
+request to start, pause, resume or extend a timer. The value is start, pause,
+resume or extend. Extend adds 15 minutes. Elapsed time never proves completion.

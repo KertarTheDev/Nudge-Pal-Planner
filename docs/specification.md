@@ -84,11 +84,12 @@ additions. Never accept an unrecognized field as evidence of a scheduling rule.
 Use matching participants and environment labels on M rules and items or their
 project. Apply each matching availability rule as an additional intersection.
 
-Cache the reviewed week in memory by canonical workspace, input revision and
-start date for up to one hour. Check the current approval before using it.
+Cache the rolling allocation in memory and local SQLite by workspace,
+input revision and start date for up to one hour. Check current approval
+before contacting the model.
 Automatic Telegram background review is part of the approval manifest. Poll
 after startup and every minute after each pass independently of reminders.
-Disabling unattended inference leaves rolling allocation active. Do not save a background draft.
+Disabling unattended inference leaves rolling allocation active. Never commit a background draft to Git.
 
 ## One rolling plan
 
@@ -99,3 +100,14 @@ activation. An explicit save only snapshots the requested days. Expiring
 interruptions, low energy and postponements are decisions. Recompute displaced
 work without assuming completion. Preserve locks and expose impossible deadlines,
 unallocated important work and neglected optional items. Keep the five-tool API.
+
+## Persistent planning and optional tracking
+
+Persist derived forecasts, previous candidate slots, assessment and risks in
+per-workspace SQLite outside Git. Revalidate after edits and interruptions.
+Protect the current action and near-term slots most strongly, then today,
+then the week. Confirmed facts and deadlines override continuity. Never
+persist an unconfirmed proposal as the live forecast. Keep explicit tracking,
+postponement and completion decisions in Markdown. Time alone is never proof
+of completion. Use the same service for text and buttons. Bind action buttons
+to account, revision, item and workspace version. Refresh expired menus.
