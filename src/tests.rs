@@ -1789,3 +1789,39 @@ fn changing_model_focus_keeps_equal_peers_but_yields_to_a_deadline() {
         assert!(urgent.days[1].contains("File grant"), "{}", urgent.days[1]);
     }
 }
+
+#[test]
+fn new_reservation_displaces_only_the_conflicting_peer() {
+    let (_, mut a) = live_sample();
+    let day = clock(&a).unwrap().date_naive().succ_opt().unwrap();
+    for title in ["Hang pictures", "Catalogue frames"] {
+        go(
+            &mut a,
+            &format!(
+                "/add T {title} | priority=P1 | estimate_min=30 | earliest_start={day} | available_windows=13:00-17:00"
+            ),
+        );
+    }
+    let first = rolling::Timeline::build(&a, &planning::Advice::default()).unwrap();
+    let mut advice = planning::Advice::default();
+    advice.anchors = first.slots();
+    let mut peers = advice
+        .anchors
+        .iter()
+        .map(|(k, v)| (v[0].1, k.clone()))
+        .collect::<Vec<_>>();
+    peers.sort();
+    let (start, blocked) = peers[0].clone();
+    let (_, kept) = peers[1].clone();
+    go(
+        &mut a,
+        &format!(
+            "/add C Delivery | date={day} | start={} | end={}",
+            schedule::time(start),
+            schedule::time(start + 30)
+        ),
+    );
+    let updated = rolling::Timeline::build(&a, &advice).unwrap().slots();
+    assert_eq!(updated[&kept], advice.anchors[&kept]);
+    assert_ne!(updated[&blocked], advice.anchors[&blocked]);
+}

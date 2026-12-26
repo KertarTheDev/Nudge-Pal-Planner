@@ -78,3 +78,10 @@ For alpha.11 exercise changes in peer ranking, deadline pressure, manual
 review and deliberate rebuild. Verify offline fallback retains the reviewed
 week. Renew approval for the revised model policy in each workspace.
 Alpha.12 includes the alpha.11 changes. Verify button text and icon coverage and repeat model approval when upgrading from alpha.10.
+
+For alpha.13 test branch isolation, repeated reviews, dirty worktrees,
+conflicting branch names, daily evidence, SQLite loss, stale restores,
+completion safety and ordinary undo. Check the extracted executable reads
+/plans, a historical day and the monthly outlook without changing either
+branch. Reapprove the model after the policy update. Retain the whole
+private .git directory in backups. No service changes are required.

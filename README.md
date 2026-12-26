@@ -12,10 +12,19 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-This guide covers **1.0.0-alpha.12**. Older ZIP releases use Kilo.
+This guide covers **1.0.0-alpha.13**. Older ZIP releases use Kilo.
 When upgrading an existing Linux installation, repeat /approve-model for each
 workspace after selecting your model and background settings. See the
 [upgrade guide](package/README.md#upgrade-from-alpha1).
+
+## Schedule history
+
+Open **Planning > Schedule history** to inspect earlier weeks, compare
+revisions and see reported outcomes. Restore previews the slots that still
+fit. Confirmation keeps current commitments, completed work and limits.
+NudgePal keeps seven detailed days and a monthly outlook on the private
+`nudgepal-plans` branch. Back up the complete private repository, including
+`.git`. See [schedule history](package/README.md#schedule-history).
 
 ## Planning around travel
 
@@ -119,7 +128,7 @@ Enter one line at a time.
 /review
 ```
 
-Preview leaves Git untouched. A saved plan creates one local commit. Lock a block
+Preview leaves the decision branch untouched. Saving with /plan creates a decision commit. Lock a block
 before replanning or use /undo to review and reverse the last decision.
 
 ## When the model is available

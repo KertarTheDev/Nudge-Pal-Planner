@@ -672,7 +672,28 @@ fn compute(
                     && r.f("depends_on").is_empty()
                     && matches!(r.id.split('-').next(), Some("T" | "R" | "A"))
             };
-            let displaced = |r: &Row| i < 7 && advice.anchor(r.id, d, start).is_none();
+            // Protect peers whose entire slot survived fixed reservations
+            // before looking for a new home for displaced work.
+            let displaced = |r: &Row| {
+                if i >= 7 {
+                    return 0;
+                }
+                let Some(&(_, s, e)) = advice
+                    .anchors
+                    .get(r.id)
+                    .and_then(|v| v.iter().find(|(day, s, _)| *day == d && *s >= start))
+                else {
+                    return 2;
+                };
+                if free
+                    .get(s..e)
+                    .is_some_and(|interval| interval.iter().all(|m| *m))
+                {
+                    0
+                } else {
+                    1
+                }
+            };
             // Preserve independent peers in their original priority tier.
             // Leave every dependency and deadline at its topological position.
             if i < 7 {

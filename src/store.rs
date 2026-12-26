@@ -43,7 +43,11 @@ pub fn atomic(p: &Path, data: impl AsRef<[u8]>) -> Result<()> {
 }
 impl Repo {
     pub fn git(&self, args: &[&str]) -> Result<String> {
-        let out = Command::new("git")
+        self.git_input(args, "")
+    }
+    pub fn git_input(&self, args: &[&str], input: &str) -> Result<String> {
+        use std::{io::Write, process::Stdio};
+        let mut child = Command::new("git")
             .current_dir(&self.path)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -62,7 +66,13 @@ impl Repo {
                 "user.email=planner@local.invalid",
             ])
             .args(args)
-            .output()?;
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let sent = child.stdin.take().unwrap().write_all(input.as_bytes());
+        let out = child.wait_with_output()?;
+        sent?;
         if !out.status.success() {
             return fail(format!("Local Git {} failed", args[0]));
         }

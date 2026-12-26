@@ -107,3 +107,16 @@ The comparison shows examples of changed slots. It cannot attribute every
 move to a single cause. New model timing advice and shared capacity can
 still move tasks. Check rotation of discretionary work across several weeks.
 Check icon support and truncation of long labels on mobile and web Telegram clients in alpha.12.
+
+## Alpha.13 qualification gaps
+
+Measure independent schedule branch growth, SD card writes, day rollover,
+history navigation and restore latency with LAN inference on a physical Pi.
+The baseline is revisioned while the live simulation remains disposable.
+Recovery can differ after time has passed, a change in policy or new input.
+The scheduler rechecks all 30 days. It does not minimize every move globally.
+Review evidence can miss unreported work. Same-day duration comparisons
+may be misleading for work spanning multiple dates. Historical comparisons
+show the first 16 differences across shared dates. A dirty workspace or
+a conflicting branch prevents durable publication. Git and SQLite writes
+are separate, so verify Diagnostics after interrupted writes.

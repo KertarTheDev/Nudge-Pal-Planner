@@ -1,6 +1,7 @@
 //! A forecast is derived from one workspace snapshot. The two RustE calls
 //! have no tools, no conversation history and no authority to change records.
 use super::*;
+pub mod history;
 use chrono::Duration;
 use ruste::openai::Client;
 use std::{
@@ -363,29 +364,30 @@ fn seed(prior: Option<Forecast>, a: &Files, same_strategy: bool) -> Advice {
     }
     advice
 }
-fn persist(path: &Path, a: &Files, f: &Forecast) -> Result<()> {
+fn persist(path: &Path, a: &Files, f: &Forecast, trigger: &str) -> Result<()> {
     // Speculative tool calls can compute forecasts. Only a matching working
     // tree under the repository lock can publish a durable baseline.
     let repo = Repo::open(path)?;
     if repo.read()? != *a {
         return Ok(());
     }
+    persist_locked(&repo, a, f, trigger)
+}
+fn persist_locked(repo: &Repo, a: &Files, f: &Forecast, trigger: &str) -> Result<()> {
     use chrono::Timelike;
+    let path = &repo.path;
     let local = clock(a)?;
     let day = f.live.first;
     if day != local.date_naive() {
         return Ok(());
     }
     let minute = (local.hour() * 60 + local.minute()) as usize;
-    let mut db = database(path)?;
-    let tx = db.transaction()?;
-    let prior: String = tx
-        .query_row(
-            "SELECT body FROM snapshots WHERE day=?",
-            [day.to_string()],
-            |r| r.get(0),
-        )
-        .unwrap_or_default();
+    // Git must still work if the disposable cache is absent or unsafe.
+    let mut db = database(path).ok();
+    let prior = match db.as_ref().and_then(|db| cached_snapshot(db, day)) {
+        Some(text) => text,
+        None => history::evidence(repo, day)?.unwrap_or_default(),
+    };
     let mut lines = prior
         .lines()
         .filter(|l| rolling::block(l).is_some_and(|(s, _, _)| s < minute))
@@ -395,9 +397,13 @@ fn persist(path: &Path, a: &Files, f: &Forecast) -> Result<()> {
             .lines()
             .filter(|l| rolling::block(l).is_some_and(|(s, _, _)| s >= minute)),
     );
+    let evidence = lines.join("\n");
+    history::write(repo, a, f, &evidence, trigger)?;
+    let Some(db) = db.as_mut() else { return Ok(()) };
+    let tx = db.transaction()?;
     tx.execute(
         "INSERT OR REPLACE INTO snapshots VALUES(?,?)",
-        [day.to_string(), lines.join("\n")],
+        [day.to_string(), evidence],
     )?;
     tx.execute(
         "DELETE FROM snapshots WHERE day<?",
@@ -427,10 +433,14 @@ fn read(index: &Index, key: Revision) -> Option<Forecast> {
     let cached = CACHE.lock().ok()?.get(index).filter(|f| valid(f)).cloned();
     cached.or_else(|| disk(&index.0).filter(valid))
 }
-fn remember(index: Index, a: &Files, f: Forecast) {
-    if persist(&index.0, a, &f).is_err() && env::var("NUDGEPAL_USAGE").as_deref() == Ok("yes") {
+fn remember(index: Index, a: &Files, f: Forecast, trigger: &str) {
+    if persist(&index.0, a, &f, trigger).is_err() {
         eprintln!("Forecast not persisted. Workspace busy or storage unavailable.");
+        return;
     }
+    cache_plan(index, f);
+}
+fn cache_plan(index: Index, f: Forecast) {
     let mut cache = CACHE.lock().unwrap();
     cache.retain(|_, v| now() - v.created < 3600);
     if cache.len() >= 64 {
@@ -447,14 +457,14 @@ fn current(path: &Path, a: &Files) -> Result<Forecast> {
     }
     let strategy = strategy(a);
     let projection = projection(a);
-    let prior = disk(&index.0);
+    let prior = disk(&index.0).or_else(|| history::recover(path));
     if let Some(mut f) = prior.clone().filter(|f| {
         f.projection == projection
             && f.live.first == index.1
             && (0..3600).contains(&(now() - f.created))
     }) {
         f.key = key;
-        remember(index, a, f.clone());
+        remember(index, a, f.clone(), "Automatic");
         return Ok(f);
     }
     // The hourly allocation refresh is independent of the daily assessment.
@@ -473,7 +483,7 @@ fn current(path: &Path, a: &Files) -> Result<Forecast> {
         live,
         reviewed_at,
     };
-    remember(index, a, f.clone());
+    remember(index, a, f.clone(), "Automatic");
     Ok(f)
 }
 pub fn suggested_allocation(path: &Path, a: &Files, id: &str) -> Option<String> {
@@ -541,7 +551,10 @@ pub fn reviewed(
         let response = f.live.view(a, input, &f.advice)?;
         return Ok(format!("Previously reviewed plan.\n{response}"));
     } else {
+        // A long model call must not replace a newer review or restore.
+        let expected_tip = history::head(&Repo::open(path)?)?;
         let mut month = outlook(a, first)?;
+        month += &history::feedback(path, a, first).unwrap_or_default();
         for r in rows(a)
             .into_iter()
             .filter(|r| r.active() && r.id.starts_with("C-") && r.f("start").is_empty())
@@ -626,7 +639,21 @@ pub fn reviewed(
             live,
             reviewed_at: Some(now()),
         };
-        remember(index, a, f.clone());
+        let repo = Repo::open(path)?;
+        if history::head(&repo)? != expected_tip || clock(a)?.date_naive() != first {
+            return fail("Stale action");
+        }
+        if repo.read()? == *a {
+            let trigger = if rebuild {
+                "Deliberate rebuild"
+            } else if manual {
+                "Requested review"
+            } else {
+                "Model review"
+            };
+            persist_locked(&repo, a, &f, trigger)?;
+            cache_plan(index, f.clone());
+        }
         f
     };
     let response = forecast.live.view(a, input, &forecast.advice)?;
@@ -640,7 +667,7 @@ pub fn reviewed(
 fn changes(before: &rolling::Timeline, after: &rolling::Timeline, a: &Files) -> String {
     let old = before.slots();
     let new = after.slots();
-    let end = before.first + Duration::days(7);
+    let end = after.first + Duration::days(7);
     let mut lines = vec![];
     for r in rows(a) {
         let week = |slots: &HashMap<String, Vec<(NaiveDate, usize, usize)>>| {
@@ -649,7 +676,7 @@ fn changes(before: &rolling::Timeline, after: &rolling::Timeline, a: &Files) -> 
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(|(d, _, _)| *d < end)
+                .filter(|(d, _, _)| *d >= after.first && *d < end)
                 .collect::<Vec<_>>()
         };
         let left = week(&old);
@@ -715,9 +742,15 @@ pub fn risks(path: &Path, a: &Files) -> Result<String> {
 pub fn after_commit(path: &Path, a: &Files) {
     let Ok(idx) = index(path, a) else { return };
     let f = CACHE.lock().unwrap().get(&idx).cloned();
+    if f.as_ref().is_none_or(|f| f.key != revision(a)) {
+        if disk(path).is_some() || history::recover(path).is_some() {
+            let _ = current(path, a);
+        }
+        return;
+    }
     if let Some(f) = f
         && f.key == revision(a)
-        && persist(&idx.0, a, &f).is_err()
+        && persist(&idx.0, a, &f, "Planning inputs changed").is_err()
     {
         eprintln!("Forecast storage unavailable. Using memory.");
     }
@@ -751,16 +784,39 @@ fn durable_plan_excludes_unconfirmed_changes() {
     assert_eq!(disk(p).unwrap().live.days, initial.live.days);
 }
 
+fn cached_snapshot(db: &rusqlite::Connection, d: NaiveDate) -> Option<String> {
+    db.query_row(
+        "SELECT body FROM snapshots WHERE day=?",
+        [d.to_string()],
+        |r| r.get(0),
+    )
+    .ok()
+}
 pub fn snapshot(path: &Path, d: NaiveDate) -> Result<String> {
-    use rusqlite::OptionalExtension;
-    Ok(database(path)?
-        .query_row(
-            "SELECT body FROM snapshots WHERE day=?",
-            [d.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?
-        .unwrap_or_default())
+    snapshot_with(path, d, None)
+}
+pub fn snapshot_with(path: &Path, d: NaiveDate, locked: Option<&Repo>) -> Result<String> {
+    let db = database(path).ok();
+    if let Some(body) = db.as_ref().and_then(|db| cached_snapshot(db, d)) {
+        return Ok(body);
+    }
+    let owned;
+    let repo = if let Some(r) = locked {
+        r
+    } else {
+        owned = Repo::open(path)?;
+        &owned
+    };
+    let found = history::evidence(repo, d)?.unwrap_or_default();
+    if let Some(db) = db
+        && !found.is_empty()
+    {
+        let _ = db.execute(
+            "INSERT OR IGNORE INTO snapshots VALUES(?,?)",
+            [d.to_string(), found.clone()],
+        );
+    }
+    Ok(found)
 }
 pub fn queue(path: &Path, a: &Files, day: usize) -> Result<(usize, Vec<String>)> {
     let f = current(path, a)?;
@@ -773,7 +829,7 @@ pub fn queue(path: &Path, a: &Files, day: usize) -> Result<(usize, Vec<String>)>
 pub fn diagnostics(path: &Path, a: &Files) -> Result<String> {
     let f = current(path, a)?;
     Ok(format!(
-        "Model: {}\nForecast: {} · {} min old\nBackground review: {}\nDay: {}\nUse Refresh review to request a new assessment.",
+        "Model: {}\nForecast: {} · {} min old\nBackground review: {}\nDay: {}\n{}\nUse Refresh review to request a new assessment.",
         env::var("NUDGEPAL_MODEL").unwrap_or_else(|_| "not configured".into()),
         if f.reviewed_at.is_some() {
             "reviewed"
@@ -782,7 +838,8 @@ pub fn diagnostics(path: &Path, a: &Files) -> Result<String> {
         },
         (now() - f.reviewed_at.unwrap_or(f.created)) / 60,
         if automatic() { "on" } else { "off" },
-        f.live.first
+        f.live.first,
+        history::status(path)
     ))
 }
 
@@ -823,7 +880,7 @@ fn refresh_keeps_reviewed_slots_until_constraints_change() {
     f.created = now() - 3700;
     let reviewed = Some(f.created);
     f.reviewed_at = reviewed;
-    remember(idx.clone(), &data, f);
+    remember(idx.clone(), &data, f, "Model review");
     CACHE.lock().unwrap().remove(&idx);
     let restored = current(p, &data).unwrap();
     assert_eq!(restored.reviewed_at, reviewed);

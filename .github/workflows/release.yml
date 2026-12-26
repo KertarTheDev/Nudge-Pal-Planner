@@ -29,7 +29,8 @@ jobs:
       - run: apt-get update && apt-get install -y ripgrep python3 && rustup component add clippy rustfmt
       - run: bash support/sdk.sh
       - run: bash support/verify-source.sh
-      - run: |
+      - name: Verify native package, model fixture and private Git baseline
+        run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="$GITHUB_REF_NAME"; fi
           bash support/build-release.sh

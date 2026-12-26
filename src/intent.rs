@@ -64,8 +64,15 @@ pub fn notice(r: Row) -> Option<i64> {
 }
 
 pub fn outstanding(path: &Path, a: &Files) -> Result<Vec<(NaiveDate, String)>> {
+    outstanding_with(path, a, None)
+}
+pub fn outstanding_with(
+    path: &Path,
+    a: &Files,
+    locked: Option<&Repo>,
+) -> Result<Vec<(NaiveDate, String)>> {
     let day = clock(a)?.date_naive() - Duration::days(1);
-    let history = planning::snapshot(path, day)?;
+    let history = planning::snapshot_with(path, day, locked)?;
     let source = if history.is_empty() {
         a.get(&format!("schedule/{day}.md"))
             .map_or("", String::as_str)

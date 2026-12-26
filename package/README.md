@@ -584,7 +584,7 @@ A new duration replaces the previous one of the same kind. Adjustments last
 Use /undo to revert the last decision. Use /now 30 low to try a temporary
 scenario without saving. For future appointments use calendar entries.
 
-Allocation is provisional. Only /plan snapshots the chosen span, for example
+Allocation is provisional. Use /plan to snapshot a chosen span on the decision branch, for example
 /plan tomorrow or /plan today 7. /plan week starts next Monday. The live plan
 can move unlocked work as circumstances change. Locks and completions are
 preserved. Explicit spans outside the 30 days use separate date-range planning.
@@ -594,18 +594,18 @@ The Telegram worker checks active repositories on startup and every minute
 after each pass. The terminal computes on demand. A matching plan can be
 restored for up to an hour on the same local date. Inbox-only changes reuse
 the allocation. Tracking and temporary changes recheck feasibility with
-recent advice. Strategic changes trigger a new review. /reconsider discards
-the stored forecast and requests a fresh one. Near-term slots receive
+recent advice. Strategic changes trigger a new review. /reconsider requests a fresh
+assessment of the current week. Near-term slots receive
 stronger preference than later dates. New constraints can move them.
 
 The SQLite files in `$XDG_STATE_HOME/nudgepal-forecasts` (default under
 `~/.local/state`) contain unencrypted titles, times, recent model advice,
 candidate slots and warnings. Protect this directory like your workspace.
 These files can be removed with the service stopped. The next request
-rebuilds the plan, losing continuity and previous opportunity information.
+rechecks the latest Git baseline against current conditions.
 A missing or unwritable cache can reduce planning continuity.
-The worker uses the same allocation for enabled reminders. Background refresh
-alone never sends messages or creates Git commits.
+The worker uses the same allocation for enabled reminders. A background
+review can update the private schedule branch without sending a message.
 
 Once approved, the configured model can receive
 context without a chat request. Two read-only calls assess priorities and
@@ -639,7 +639,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 through alpha.12 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 through alpha.13 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.
@@ -714,3 +714,45 @@ are /reconsider and /rebuild. Renew local model approval after upgrading.
 
 Alpha.12 includes the review changes above and adds icons alongside text
 on common Telegram buttons. Icons do not change the actions.
+
+## Schedule history
+
+Open **Planning > Schedule history** or **Review > Schedule history**.
+The latest revision appears first. Choose Older and Newer to navigate.
+Compare revisions shows up to 16 block differences from the preceding
+revision on shared dates. Plan & actuals shows one historical day with
+recorded completions, actual minutes or review answers where available.
+Use Next day for later dates. Month shows the rough 30-day outlook.
+
+On an older revision that still overlaps this week, choose Restore schedule.
+Review how many slots still fit and some examples of changes. Confirm or
+cancel. NudgePal checks the current time, locks, commitments, availability
+and completion status again. If the proposal expires, open it again.
+Restoring never reverts your task records. To reverse a restore, select
+another schedule revision. Ordinary /undo still targets a user decision.
+
+Terminal equivalents use 1 for the latest revision and 2 for its predecessor.
+
+```text
+/plans
+/plans 1 compare
+/plans 2 day 1
+/plans 2 month
+/restore-plan 2
+/confirm
+```
+
+The private nudgepal-plans branch is automatic. Do not check it out in
+the running workspace. It stores week.md, month.md and nudgepal-v1.json
+for recovery, including validated scheduling advice and daily evidence.
+The first working plan and each new local day create a revision. A changed
+decision or review can create another when the schedule materially changes.
+Routine views and identical reviews do not produce a stream of commits.
+The active day may change with elapsed time between revisions.
+
+Back up the complete repository with .git and the separate service state.
+A copy of just the checked-out Markdown omits schedule history. Keep both
+branches local. If Diagnostics reports a Git problem, check for uncommitted
+manual edits or an existing unrelated nudgepal-plans branch before retrying.
+No old forecast revisions are invented during upgrade. A fresh installation
+needs at least two revisions before Compare revisions becomes available.

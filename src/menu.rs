@@ -530,6 +530,10 @@ pub fn route(
             "NudgePal. Choose an action or type a request. This is a cloud chat.".into(),
             home(),
         )),
+        "/plans" => {
+            let repo = Repo::open(path)?;
+            Some(planning::history::page(&repo, &repo.read()?, arg)?)
+        }
         ":yesterday" => Some(yesterday(path, &read(path)?)?),
         ":rebuild" => Some(page(
             "Reallocate flexible work from scratch? Saved constraints and locks still apply.",
@@ -669,6 +673,7 @@ pub fn route(
             "Planning",
             &[
                 ("Daily queues", ":options"),
+                ("🗂 Schedule history", "/plans"),
                 ("Questions", ":questions"),
                 ("Next hour", "/hour"),
                 ("Today", "/today"),
@@ -720,6 +725,7 @@ pub fn route(
                 ("Questions", ":questions"),
                 ("Yesterday", ":yesterday"),
                 ("Weekly review", "/review"),
+                ("🗂 Schedule history", "/plans"),
                 ("Month", "/month"),
                 ("Overdue", ":list overdue"),
                 ("Conflicts", ":conflicts"),

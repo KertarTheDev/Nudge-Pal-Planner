@@ -182,3 +182,24 @@ Retain saved constraints, history and locks. Keep the prior plan during
 inference and on failure. Compare the resulting week with the prior week
 and show up to three task or routine changes in the manual review result.
 Use an icon alongside the readable text on common Telegram buttons. Keep opaque actions independent of the displayed label.
+
+## Private working plan history
+
+Publish the first working plan, each new local day and material changes from
+committed inputs or completed reviews on refs/heads/nudgepal-plans. Each
+revision includes week.md for seven days, month.md for 30-day totals and
+milestones, plus local recovery metadata and the decision commit ID.
+Use Git objects and a conditional ref update. Keep the worktree, index and
+decision branch untouched. Reject a conflicting branch and dirty worktree.
+Never include raw model responses, prompts, retrieval, conversations or
+credentials. Repeated navigation, draft edits and identical reviews are
+not revisions. Preserve the live SQLite cache and explicit /plan workflow.
+
+On cache loss reconstruct placements from the latest baseline, recheck
+the current clock and records, and recover daily evidence for review.
+Protect unaffected peers before replacing a displaced activity. The
+scheduler still validates the whole horizon. Show changes between adjacent
+revisions and join each day's plan with explicit outcomes. Use completed
+durations matched to the same day's plan over the preceding seven days
+as capacity evidence. Require a confirmed, still matching proposal before
+restoring slots on overlapping dates. Never roll back records or locks.

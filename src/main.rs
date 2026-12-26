@@ -70,7 +70,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
     let date = || clock(a).map(|now| now.date_naive());
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
-            + "\n/track start, pause, resume or extend followed by ID\n/hour (next hour) /adjust busy|low|high MINUTES, place MINUTES CONTEXT, defer MINUTES ID or clear\n/reconsider (review current plan) /rebuild (reallocate flexible work)\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/travel EVENT YYYY-MM-DD HH:MM actual_minutes\n/depart EVENT YYYY-MM-DD HH:MM or clear\n/undo /confirm /cancel /exit"),
+            + "\n/track start, pause, resume or extend followed by ID\n/hour (next hour) /adjust busy|low|high MINUTES, place MINUTES CONTEXT, defer MINUTES ID or clear\n/plans [revision] [day N|month|compare] (1 is newest) /restore-plan N\n/reconsider (review current plan) /rebuild (reallocate flexible work)\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/travel EVENT YYYY-MM-DD HH:MM actual_minutes\n/depart EVENT YYYY-MM-DD HH:MM or clear\n/undo /confirm /cancel /exit"),
         "/travel" => journey::log(a, arg),
         "/depart" => journey::depart(a, arg),
         "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
@@ -221,12 +221,18 @@ impl Session {
             if !authorized()? {
                 return fail("Approval changed");
             }
+            if let Some(selector) = action.strip_prefix("restore:") {
+                return Ok(planning::history::restore(&repo, &before, selector, true)?.0);
+            }
             if let Some(head) = action.strip_prefix("undo:") {
                 repo.clean()?;
                 if repo.git(&["rev-parse", "HEAD"])? != head {
                     return fail("Stale undo");
                 }
                 repo.git(&["revert", "--no-edit", "HEAD"])?;
+                let reverted = repo.read()?;
+                drop(repo);
+                planning::after_commit(path, &reverted);
                 return Ok("Reverted".into());
             }
             repo.save(&old, &new, &msg)?;
@@ -249,6 +255,22 @@ impl Session {
             self.history.push_str("\nDecision confirmed and saved.");
             return Ok("Saved".into());
         }
+        if input.split_whitespace().next() == Some("/plans") {
+            return Ok(planning::history::page(
+                &repo,
+                &before,
+                input.trim_start_matches("/plans"),
+            )?
+            .0);
+        }
+        if let Some(selector) = input.strip_prefix("/restore-plan ") {
+            if self.pending.is_some() {
+                return fail("Confirm or cancel the pending decision first");
+            }
+            let (preview, tag) = planning::history::restore(&repo, &before, selector, false)?;
+            self.pending = Some((before.clone(), before, format!("restore:{tag}")));
+            return Ok(preview);
+        }
         if input == "/undo" && self.pending.is_some() {
             return fail("Cancel the pending change before undo");
         }
@@ -260,7 +282,7 @@ impl Session {
         }
         if let Some(raw) = input.strip_prefix("/answer ") {
             let mut words = raw.split_whitespace();
-            if !intent::outstanding(path, &before)?
+            if !intent::outstanding_with(path, &before, Some(&repo))?
                 .iter()
                 .any(|(day, id)| raw.starts_with(&format!("{day} {id} ")))
                 || words.nth(2).is_none()

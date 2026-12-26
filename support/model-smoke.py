@@ -120,6 +120,13 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
     assert strategy_weeks[-1]==""
     assert head()==old
     assert not os.path.exists(path+"/schedule")
+    def baseline():
+        return subprocess.check_output(["git","-C",path,"rev-parse","refs/heads/nudgepal-plans"])
+    before_baseline=baseline()
+    assert "Schedule history" in run("/plans").stdout
+    assert "30-day outlook" in run("/plans 1 month").stdout
+    assert "16:00-16:15" in run("/plans 1 day 2").stdout
+    assert baseline()==before_baseline and head()==old
     old=head()
     server.shutdown()
     server.server_close()
@@ -133,3 +140,9 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
     assert "Previously reviewed" in run("/today").stdout
     assert run("/profile Morning=medium").returncode==0
     assert "no model review" in run("/preview tomorrow").stdout
+    # Use an unusable state location without writing to it.
+    env["XDG_STATE_HOME"]=path+"/data/tasks.md"
+    previous=baseline()
+    assert run("/add C Exhibit | date="+str(tomorrow)+" | start=14:00 | end=15:00").returncode==0
+    assert "Exhibit" in run("/preview tomorrow").stdout
+    assert baseline()!=previous and "Exhibit" in run("/plans 1 day 2").stdout

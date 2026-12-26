@@ -38,3 +38,9 @@ Review the visible week before replacing any work. Preserve feasible peers
 of similar priority across changes in focus. Never grant a discarded draft
 the standing of a visible plan. Keep deliberate rebuild separate from review.
 Pair icons with readable text on common Telegram controls. Keep callback values independent of presentation.
+
+Keep accepted schedule baselines on the account's private nudgepal-plans
+Git branch. Preserve decision HEAD, index and undo. Publish only material
+changes from committed workspace data. Recover the week and day evidence
+after cache loss. Restore requires a revision-bound preview, confirmation
+and current feasibility checks. Never infer outcomes from historic slots.
