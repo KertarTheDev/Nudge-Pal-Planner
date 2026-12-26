@@ -107,6 +107,8 @@ impl Bot {
             .optional()?)
     }
     fn call(&self, name: &str, payload: Value) -> Result<Value> {
+        #[cfg(test)]
+        assert!(!self.token.is_empty(), "Unexpected Telegram call {name}");
         let url = format!("https://api.telegram.org/bot{}/{name}", self.token);
         let result: Value = self
             .http
@@ -171,7 +173,7 @@ impl Bot {
                     cmd
                 };
                 let token:String=self.db.query_row("INSERT INTO buttons VALUES(lower(hex(randomblob(16))),?,?,?,unixepoch()+600) RETURNING token",params![id,rev,cmd],|r|r.get(0))?;
-                items.push(json!({"text":name,"callback_data":token}));
+                items.push(json!({"text":menu::friendly(&name),"callback_data":token}));
             }
             buttons.push(items)
         }
@@ -197,7 +199,7 @@ impl Bot {
         Ok(cmd.map(|c|json!({"message":{"from":cb["from"],"chat":cb["message"]["chat"],"date":chrono::Utc::now().timestamp(),"text":c}})))
     }
     fn send(&self, uid: i64, id: i64, revision: i64, msg: &str) -> Result<()> {
-        let text: Vec<_> = msg.chars().collect();
+        let text: Vec<_> = menu::friendly(msg).chars().collect();
         let sent = self.db.query_row(
             "SELECT sent_chunks FROM deliveries WHERE uid=?",
             [uid],
@@ -211,7 +213,24 @@ impl Bot {
             if (index + 1) * 2000 >= text.len() {
                 payload["reply_markup"] = self.buttons(id, revision, msg, uid)?;
             }
-            self.call("sendMessage", payload)?;
+            let origin: Option<i64> = self
+                .db
+                .query_row(
+                    "SELECT mid FROM navigation WHERE uid=? AND id=? AND revision=?",
+                    params![uid, id, revision],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(mid) = origin.filter(|_| text.len() <= 2000) {
+                let mut edit = payload.clone();
+                edit["message_id"] = json!(mid);
+                edit.as_object_mut().unwrap().remove("protect_content");
+                if self.call("editMessageText", edit).is_err() {
+                    self.call("sendMessage", payload)?;
+                }
+            } else {
+                self.call("sendMessage", payload)?;
+            }
             self.db.execute(
                 "UPDATE deliveries SET sent_chunks=sent_chunks+1 WHERE uid=?",
                 [uid],
@@ -237,6 +256,49 @@ impl Bot {
                 let stamp = mapped.as_ref().unwrap_or(event)["message"]["date"]
                     .as_i64()
                     .unwrap_or(0);
+                if !expired
+                    && let Some(mid) = cb["message"]["message_id"].as_i64()
+                    && matches!(
+                        text.split_whitespace().next(),
+                        Some(
+                            ":plan"
+                                | ":tasks"
+                                | ":people"
+                                | ":reminders"
+                                | ":settings"
+                                | ":options"
+                                | ":queue"
+                                | ":list"
+                                | ":review"
+                                | ":capture"
+                                | ":adjust"
+                                | "/menu"
+                        )
+                    )
+                    && cb["message"]["text"].as_str().is_some_and(|s| {
+                        [
+                            "NudgePal.",
+                            "Planning",
+                            "My tasks",
+                            "👥 People",
+                            "🔔 Choose",
+                            "Settings",
+                            "What suits",
+                            "Review",
+                            "Capture locally",
+                            "What changed",
+                        ]
+                        .iter()
+                        .any(|title| s.starts_with(title))
+                            || s.contains("matching items. Select one.")
+                            || s.contains("before flexible work and buffers")
+                    })
+                {
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO navigation VALUES(?,?,?,?,unixepoch())",
+                        params![update, id, rev, mid],
+                    )?;
+                }
                 self.db.execute("INSERT OR IGNORE INTO jobs(uid,id,revision,stamp,body) SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM deliveries WHERE uid=?)",params![update,id,rev,stamp,text,update])?;
                 self.signals.work();
             } else if text == "/start" {
@@ -296,6 +358,19 @@ impl Bot {
                     } else {
                         let receipt = format!("[tg:{id}:{update}]");
                         let authorized = || Ok(self.account(id)?.is_some_and(|(_, v)| v == rev));
+                        if !self.token.is_empty()
+                            && (cmd == "/reconsider"
+                                || cmd == "/constraints review"
+                                || !cmd.starts_with([':', '/']))
+                            && let Ok(sender) = self.worker()
+                        {
+                            thread::spawn(move || {
+                                let _ = sender.call(
+                                    "sendChatAction",
+                                    json!({"chat_id":id,"action":"typing"}),
+                                );
+                            });
+                        }
                         match menu::route(&mut session,&path,cmd,&receipt,authorized){
                             Ok((reply,layout))=>{keys=layout;reply},
                             Err(err)=>match err.to_string().as_str(){
@@ -306,6 +381,7 @@ impl Bot {
                                 "Confirm or cancel the pending decision first"=>"Confirm or cancel the pending change first.".into(),
                                 "Clear the previous weekly assignment first"=>"This week already has an assignment. Clear that date first from My tasks > Calendar > Set one date using YYYY-MM-DD clear.".into(),
                                 "Invalid occurrence override"|"Select a flexible work date"|"Use an untimed calendar item and a valid allocation"=>"Check the date and duration in My tasks > Calendar. No change saved.".into(),
+                                "Stale action"|"Expired review"=>"This plan changed. Please open the latest item.".into(),
                                 "Dependency cycle"=>"Planning stopped. Check tasks for circular dependencies.".into(),
                                 "Calendar time ambiguous or missing at clock change"=>"Check event hours at the clock change.".into(),
                                 _ if planning::is_request(cmd)=>"Unable to build this view. Check Calendar and try again, or use the local terminal for details.".into(),
@@ -429,7 +505,43 @@ impl Bot {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (uid, id, rev, body) in jobs {
+        for (uid, id, rev, mut body) in jobs {
+            let version: Option<Vec<u8>> =
+                self.db
+                    .query_row("SELECT source FROM deliveries WHERE uid=?", [uid], |r| {
+                        r.get(0)
+                    })?;
+            if let Some(version) = version {
+                let Some((path, _)) = self.account(id)? else {
+                    continue;
+                };
+                let Ok(repo) = Repo::open(&path) else {
+                    continue;
+                };
+                let data = repo.read()?;
+                drop(repo);
+                if version != planning::revision(&data) {
+                    let now = clock(&data)?.naive_local();
+                    let replacement = intent::alerts(&path, &data, now)?
+                        .into_iter()
+                        .find(|alert| alert.text == body);
+                    if let Some(alert) = replacement {
+                        body = alert.text;
+                        self.db.execute(
+                            "UPDATE deliveries SET layout=?,source=? WHERE uid=?",
+                            params![
+                                serde_json::to_string(&alert.buttons)?,
+                                planning::revision(&data).to_vec(),
+                                uid
+                            ],
+                        )?;
+                    } else {
+                        self.db
+                            .execute("DELETE FROM deliveries WHERE uid=?", [uid])?;
+                        continue;
+                    }
+                }
+            }
             if self.db.execute("UPDATE deliveries SET status='sending', attempts=attempts+1 WHERE uid=? AND status='ready'",[uid])?==0{continue}
             match self.send(uid, id, rev, &body) {
                 Ok(()) => {
@@ -501,6 +613,7 @@ impl Bot {
         Ok(())
     }
     fn reminders(&self) -> Result<()> {
+        use chrono::Timelike;
         let ids = self
             .db
             .prepare("SELECT id FROM accounts WHERE active=1")?
@@ -519,11 +632,29 @@ impl Bot {
             let hour = now.format("%H").to_string().parse::<u32>()?;
             let profile = a.get("data/profile.md").map(String::as_str).unwrap_or("");
             let start = field(profile, "notify_from").parse::<u32>().unwrap_or(8);
-            let end = field(profile, "notify_until").parse::<u32>().unwrap_or(22);
+            let end = field(profile, "notify_until")
+                .parse::<u32>()
+                .unwrap_or(22)
+                .min(24);
             if !(start..end).contains(&hour) {
                 continue;
             }
             let day = now.date_naive();
+            for alert in intent::alerts(&path, &a, now.naive_local()).unwrap_or_default() {
+                let tx = self.db.unchecked_transaction()?;
+                let stamp = day.to_string();
+                let key = format!("smart:{}", alert.key);
+                if tx.execute(
+                    "INSERT OR IGNORE INTO sent VALUES(?,?,?,?)",
+                    params![id, rev, key, stamp],
+                )? == 1
+                {
+                    let ttl = ((end - hour) * 3600 - now.minute() * 60 - now.second()).min(900);
+                    tx.execute("INSERT INTO deliveries(uid,id,revision,body,status,expires,layout,source) VALUES(-abs(random()),?,?,?,'ready',unixepoch()+?,?,?)",params![id,rev,alert.text,ttl,serde_json::to_string(&alert.buttons)?,planning::revision(&a).to_vec()])?;
+                    tx.commit()?;
+                    self.signals.send();
+                }
+            }
             let mut notices = Vec::new();
             for (key, cmd) in [
                 ("morning", "/today"),
@@ -583,6 +714,9 @@ impl Bot {
                 if !r.active() {
                     continue;
                 }
+                if intent::bounds(r, day).is_some() && intent::fulfilled(&a, r, day) {
+                    continue;
+                }
                 let when = r.f("remind");
                 let Ok(t) = chrono::NaiveDateTime::parse_from_str(when, "%Y-%m-%d %H:%M") else {
                     continue;
@@ -602,6 +736,8 @@ impl Bot {
         Ok(())
     }
     fn poll(&mut self) -> Result<()> {
+        self.db
+            .execute("DELETE FROM navigation WHERE stamp<unixepoch()-900", [])?;
         self.db
             .execute("DELETE FROM buttons WHERE expires<=unixepoch()", [])?;
 
@@ -628,6 +764,7 @@ fn database(root: &Path) -> Result<Connection> {
     plain(&root.join("accounts.sqlite"))?;
     let db = Connection::open(root.join("accounts.sqlite"))?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS accounts(id INTEGER PRIMARY KEY,path TEXT UNIQUE,active INTEGER,revision INTEGER);
+ CREATE TABLE IF NOT EXISTS navigation(uid INTEGER PRIMARY KEY,id INTEGER,revision INTEGER,mid INTEGER,stamp INTEGER);
  CREATE TABLE IF NOT EXISTS jobs(uid INTEGER PRIMARY KEY,id INTEGER,revision INTEGER,stamp INTEGER,body TEXT,busy INTEGER DEFAULT 0);
  CREATE INDEX IF NOT EXISTS jobs_by_user ON jobs(id,busy);
  CREATE TABLE IF NOT EXISTS buttons(token TEXT PRIMARY KEY,id INTEGER,revision INTEGER,command TEXT,expires INTEGER);
@@ -641,6 +778,13 @@ fn database(root: &Path) -> Result<Connection> {
         |r| r.get::<_, bool>(0),
     )? {
         db.execute("ALTER TABLE deliveries ADD COLUMN layout TEXT", [])?;
+    }
+    if !db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('deliveries') WHERE name='source')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        db.execute("ALTER TABLE deliveries ADD COLUMN source BLOB", [])?;
     }
     for column in ["attempts", "retry_at", "sent_chunks", "expires"] {
         if !db.query_row(
@@ -1033,4 +1177,55 @@ fn queued_updates_signal_both_workers() {
     assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), "reply");
     jobs.join().unwrap();
     delivery.join().unwrap();
+}
+
+#[test]
+fn smart_delivery_is_opt_in_deduplicated_and_cancelled_on_completion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = database(tmp.path()).unwrap();
+    let path = tmp.path().join("example");
+    let repo = Repo::open(&path).unwrap();
+    let mut a = repo.read().unwrap();
+    for cmd in [
+        "/profile notify_from=0",
+        "/profile notify_until=24",
+        "/add T Return exhibit | due=2020-01-01",
+    ] {
+        command(&mut a, cmd).unwrap();
+    }
+    repo.save(&repo.read().unwrap(), &a, "Fixture").unwrap();
+    drop(repo);
+    db.execute(
+        "INSERT INTO accounts VALUES(?,?,1,1)",
+        params![1, path.to_str()],
+    )
+    .unwrap();
+    let bot = Bot {
+        signals: Default::default(),
+        http: ureq::Agent::new_with_defaults(),
+        home: tmp.path().into(),
+        db,
+        token: String::new(),
+        sessions: Default::default(),
+    };
+    let count = || {
+        bot.db
+            .query_row(
+                "SELECT count(*) FROM deliveries WHERE source IS NOT NULL",
+                [],
+                |r| r.get::<_, i32>(0),
+            )
+            .unwrap()
+    };
+    bot.reminders().unwrap();
+    assert_eq!(count(), 0);
+    let mut user = Session::default();
+    user.run(&path, "/profile smart_alerts=yes", "").unwrap();
+    bot.reminders().unwrap();
+    bot.reminders().unwrap();
+    assert_eq!(count(), 1);
+    user.run(&path, &format!("/done {}", rows(&a)[0].id), "")
+        .unwrap();
+    bot.flush().unwrap();
+    assert_eq!(count(), 0);
 }

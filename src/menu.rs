@@ -22,7 +22,9 @@ pub fn home() -> Keys {
         ("Adjust", ":adjust"),
         ("Planning", ":plan"),
         ("My tasks", ":tasks"),
+        ("People", ":people"),
         ("Review", ":review"),
+        ("Reminders", ":reminders"),
         ("Settings", ":settings"),
     ])
 }
@@ -38,7 +40,7 @@ fn ask(session: &mut Session, field: &str, question: &str) -> Page {
 fn read(path: &Path) -> Result<Files> {
     Repo::open(path)?.read()
 }
-fn guard(a: &Files, command: &str) -> String {
+pub fn guard(a: &Files, command: &str) -> String {
     let hash = planning::revision(a)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -62,6 +64,10 @@ fn item(a: &Files, key: &str) -> Result<Page> {
         "start",
         "end",
         "repeats",
+        "effect",
+        "participants",
+        "period_days",
+        "notice_days",
         "remind",
     ] {
         if !r.f(k).is_empty() {
@@ -87,7 +93,19 @@ fn item(a: &Files, key: &str) -> Result<Page> {
             pair("Flexible work", format!(":ask flex {id}")),
             pair("Awaiting time", format!(":ask pending {id}")),
         ]);
-        keys.push(vec![pair("Set one date", format!(":ask occurrence {id}"))]);
+        keys.push(vec![
+            pair("Guide me · work", format!(":days flex {id}")),
+            pair("Guide me · appointment", format!(":days pending {id}")),
+        ]);
+        keys.push(vec![pair("When will I know?", format!(":lead {id}"))]);
+        keys.push(vec![pair("Set one date", format!(":dates {id}"))]);
+    }
+    if r.active() && !intent::ready(r, clock(a)?.date_naive()) {
+        keys.push(vec![pair(
+            "Condition met",
+            format!("/edit {id} released {}", clock(a)?.date_naive()),
+        )]);
+        info += &format!("\nWaiting for {}", r.f("trigger"));
     }
     if r.active() && matches!(id.split('-').next(), Some("T" | "A" | "R")) {
         let history = activity::history(a);
@@ -106,7 +124,11 @@ fn item(a: &Files, key: &str) -> Result<Page> {
                 t.deferred
             )
         }
-        if id.starts_with("T-") || key.contains('@') {
+        if id.starts_with("T-")
+            || key.split_once('@').is_some_and(|(_, occ)| {
+                clock(a).is_ok_and(|t| occ.starts_with(&t.date_naive().to_string()))
+            })
+        {
             keys.push(vec![
                 pair(name, format!("/track {verb} {key}")),
                 pair("Done", format!("/done {key}")),
@@ -117,13 +139,18 @@ fn item(a: &Files, key: &str) -> Result<Page> {
             ]);
             keys.push(vec![
                 pair("Something else", format!("/adjust defer 30 {id}")),
-                ("Limited time".into(), ":duration now".into()),
+                ("Alternatives".into(), ":options".into()),
             ]);
         }
         keys.push(vec![
-            ("Low energy".into(), ":duration low".into()),
-            pair("Remind me", format!(":duration snooze {id}")),
+            pair("Participants", format!(":ask link {id}")),
+            pair("Wait for event", format!(":ask trigger {id}")),
         ]);
+        keys.push(vec![
+            ("Limited time".into(), ":duration now".into()),
+            ("Low energy".into(), ":duration low".into()),
+        ]);
+        keys.push(vec![pair("Remind me", format!(":duration snooze {id}"))]);
         keys.push(vec![
             pair("Remaining time", format!(":ask remaining {id}")),
             pair("Change priority", format!(":priority {id}")),
@@ -152,6 +179,7 @@ fn item(a: &Files, key: &str) -> Result<Page> {
         }
         if id.starts_with("T-") {
             keys.push(vec![
+                pair("Move task", format!(":move {id}")),
                 pair("Set deadline", format!(":ask due {id}")),
                 pair("Mark waiting", format!("/edit {id} status blocked")),
             ]);
@@ -187,8 +215,9 @@ fn list(a: &Files, arg: &str) -> Result<Page> {
             match kind {
                 "overdue" => due.is_some_and(|d| d < today),
                 "soon" => due.is_some_and(|d| d >= today && d <= today + Duration::days(7)),
+                "optional" => r.f("kind") == "optional",
                 "active" => r.active() && r.id.starts_with("T-"),
-                "waiting" => r.f("status") == "blocked",
+                "waiting" => r.f("status") == "blocked" || !intent::ready(*r, today),
                 "routines" => r.id.starts_with("A-") || r.id.starts_with("R-"),
                 "paused" => history
                     .iter()
@@ -285,6 +314,41 @@ fn answer(path: &Path, field: &str, text: &str) -> Result<String> {
         return fail("One line required");
     }
     match kind {
+        "hour" => {
+            let n = text.parse::<u8>()?;
+            if n > 23 {
+                return fail("Invalid hour");
+            }
+            Ok(format!("/profile review_hour={n}"))
+        }
+        "optional" if !text.contains('|') => Ok(format!(":create T {text} | kind=optional")),
+        "partial" => Ok(format!("/answer {target} partial {}", text.parse::<u32>()?)),
+        "carry" if !text.contains('|') => Ok(format!("/answer {target} carry {text}")),
+        "effort" => Ok(format!(
+            "/propose-calendar {target} {}",
+            text.parse::<u16>()?
+        )),
+        "link" if !text.contains('|') => Ok(format!("/edit {target} participants {text}")),
+        "monthly" if !text.contains('|') => {
+            let (period, title) = text.split_once(' ').ok_or("Enter days and title")?;
+            Ok(format!(":create R {title} | period_days={period}"))
+        }
+        "trigger" if !text.contains('|') => Ok(format!("/edit {target} trigger {text}")),
+        "person" if !text.contains('|') => {
+            let parts = text.splitn(4, ' ').collect::<Vec<_>>();
+            if target == "birthday" {
+                let (date, name) = text.split_once(' ').ok_or("Enter date and name")?;
+                Ok(format!(
+                    ":create P {name} | participants={name} | date={date} | repeats=yearly | effect=birthday"
+                ))
+            } else if let [date, start, end, name] = parts.as_slice() {
+                Ok(format!(
+                    ":create P {name} | participants={name} | date={date} | start={start} | end={end} | effect={target}"
+                ))
+            } else {
+                fail("Enter date, hours and person")
+            }
+        }
         "search" => Ok(format!(":list 0 search {text}")),
         "duration" => minutes(text.parse()?, target),
         "until" => {
@@ -300,6 +364,10 @@ fn answer(path: &Path, field: &str, text: &str) -> Result<String> {
         "flex" | "pending" => Ok(format!(
             "/propose-calendar {target} allocation {kind} {text}"
         )),
+        "interval" => {
+            let (id, date) = target.split_once(' ').ok_or("Select a date")?;
+            Ok(format!("/propose-calendar {id} occurrence {date} {text}"))
+        }
         "occurrence" => Ok(format!("/propose-calendar {target} occurrence {text}")),
         "due" => Ok(format!("/edit {target} due {text}")),
         "remaining" => Ok(format!(
@@ -386,9 +454,132 @@ pub fn route(
             "NudgePal. Choose an action or type a request. This is a cloud chat.".into(),
             home(),
         )),
+        ":yesterday" => Some(yesterday(path, &read(path)?)?),
+        ":diagnostics" => {
+            let a = read(path)?;
+            Some(page(
+                &planning::diagnostics(path, &a)?,
+                &[("Refresh review", "/reconsider")],
+            ))
+        }
+        ":options" => Some(page(
+            "What suits you?",
+            &[
+                ("5 minutes", ":queue 5"),
+                ("30 minutes", ":queue 30"),
+                ("Low energy", ":queue low"),
+                ("Important", ":queue important"),
+                ("Personal", ":queue personal"),
+                ("All", ":queue all"),
+            ],
+        )),
+        ":queue" => Some(choices(path, &read(path)?, arg)?),
+        ":people" => Some(page(
+            "👥 People and opportunities",
+            &[
+                ("Schedule", ":list P"),
+                ("Available", ":ask person available"),
+                ("Unavailable", ":ask person unavailable"),
+                ("Visiting", ":ask person opportunity"),
+                ("Birthday", ":ask person birthday"),
+                ("Coordination", ":ask person coordinate"),
+            ],
+        )),
+        ":reminders" => Some(page(
+            "🔔 Choose what to receive during your notification hours.",
+            &[
+                ("Review hour", ":ask hour"),
+                ("Morning review on", "/profile daily_review=yes"),
+                ("Review off", "/profile daily_review=no"),
+                ("Smart reminders on", "/profile smart_alerts=yes"),
+                ("Smart reminders off", "/profile smart_alerts=no"),
+                ("Review yesterday", ":yesterday"),
+                ("Deadlines", ":list soon"),
+            ],
+        )),
+        ":dates" | ":move" => {
+            let moving = input.starts_with(":move ");
+            let a = read(path)?;
+            let today = clock(&a)?.date_naive();
+            let mut keys = vec![];
+            for i in 0..4 {
+                keys.push(
+                    (0..2)
+                        .map(|j| {
+                            let date = today + Duration::days(2 * i + j);
+                            (
+                                date.format("%a %e %b").to_string(),
+                                if moving {
+                                    guard(&a, &format!("/edit {arg} work_date {date}"))
+                                } else {
+                                    guard(&a, &format!(":ask interval {arg} {date}"))
+                                },
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            if moving {
+                keys.push(vec![("Menu".into(), "/menu".into())]);
+                return Ok((
+                    "Schedule on or after which date? The deadline stays unchanged.".into(),
+                    keys,
+                ));
+            }
+            keys.push(vec![
+                (
+                    "Other date".into(),
+                    guard(&a, &format!(":ask occurrence {arg}")),
+                ),
+                ("Menu".into(), "/menu".into()),
+            ]);
+            Some(("Which date?".into(), keys))
+        }
+        ":days" => {
+            let (mode, id) = arg.split_once(' ').ok_or("Missing event")?;
+            let mut keys = vec![];
+            for (name, days) in [
+                ("Weekdays", "weekdays"),
+                ("Weekends", "weekends"),
+                ("Any day", "daily"),
+            ] {
+                keys.push(vec![(
+                    name.into(),
+                    guard(
+                        &read(path)?,
+                        &format!(":ask effort {id} allocation {mode} {days}"),
+                    ),
+                )])
+            }
+            keys.push(vec![
+                ("Custom days".into(), format!(":ask {mode} {id}")),
+                ("Menu".into(), "/menu".into()),
+            ]);
+            Some(("Which days are possible?".into(), keys))
+        }
+        ":lead" => {
+            let a = read(path)?;
+            let mut keys = vec![];
+            for n in [0, 1, 2, 3, 7] {
+                keys.push(vec![(
+                    if n == 0 {
+                        "Same day".into()
+                    } else {
+                        format!("{n} day(s)")
+                    },
+                    guard(&a, &format!("/edit {arg} notice_days {n}")),
+                )])
+            }
+            keys.push(vec![("Menu".into(), "/menu".into())]);
+            Some((
+                "How many days beforehand will you know the time?".into(),
+                keys,
+            ))
+        }
         ":plan" => Some(page(
             "Planning",
             &[
+                ("Daily queues", ":options"),
                 ("Next hour", "/hour"),
                 ("Today", "/today"),
                 ("Tomorrow", "/preview tomorrow"),
@@ -425,6 +616,7 @@ pub fn route(
                 ("Projects", ":list PRJ"),
                 ("Goals", ":list G"),
                 ("Routines", ":list routines"),
+                ("Personal", ":list optional"),
                 ("Someday", ":list S"),
                 ("Inbox", ":list I"),
                 ("Search", ":ask search"),
@@ -435,6 +627,7 @@ pub fn route(
         ":review" => Some(page(
             "Review",
             &[
+                ("Yesterday", ":yesterday"),
                 ("Weekly review", "/review"),
                 ("Month", "/month"),
                 ("Overdue", ":list overdue"),
@@ -447,6 +640,7 @@ pub fn route(
             "Settings",
             &[
                 ("Timezone", ":ask zone"),
+                ("Diagnostics", ":diagnostics"),
                 ("Block alerts on", "/profile notify_blocks=yes"),
                 ("Block alerts off", "/profile notify_blocks=no"),
                 ("Preferences", ":list M"),
@@ -458,11 +652,13 @@ pub fn route(
             "Capture locally or choose model-assisted entry.",
             &[
                 ("Quick note", ":ask note"),
+                ("Personal interest", ":ask optional"),
                 ("Task", ":ask capture T"),
                 ("Project", ":ask capture PRJ"),
                 ("Goal", ":ask capture G"),
                 ("Event", ":ask capture C"),
                 ("Routine", ":ask capture R"),
+                ("Monthly window", ":ask monthly"),
                 ("Reminder", ":ask capture reminder"),
                 ("Preference", ":ask capture M"),
                 ("Someday", ":ask capture S"),
@@ -480,9 +676,31 @@ pub fn route(
                 s if s.starts_with("pending ") => {
                     "Send possible days and total minutes including travel for one externally assigned session per week, e.g. weekends 75."
                 }
+                s if s.starts_with("interval ") => {
+                    "Send the interval including travel, e.g. 10:00-11:15, or remaining work minutes. Send 0 to skip."
+                }
                 s if s.starts_with("occurrence ") => {
                     "Send YYYY-MM-DD HH:MM-HH:MM including travel, or YYYY-MM-DD followed by remaining minutes for flexible work. Use 0 to skip or clear to remove the override."
                 }
+                "hour" => "Which local hour, from 0 to 23? Quiet hours still apply.",
+                "monthly" => {
+                    "Which days each month? Send the range and title, e.g. 5-15 Submit readings."
+                }
+                s if s.starts_with("link ") => {
+                    "Which people are needed? Use the names from People, separated by commas."
+                }
+                s if s.starts_with("trigger ") => {
+                    "What must happen before this becomes actionable?"
+                }
+                "person birthday" => "Send YYYY-MM-DD followed by the name.",
+                s if s.starts_with("person ") => {
+                    "Send YYYY-MM-DD HH:MM HH:MM followed by the person or group name."
+                }
+                s if s.starts_with("partial ") => "How many minutes are left?",
+                s if s.starts_with("carry ") => {
+                    "What specific work remains? Send a short task title."
+                }
+                s if s.starts_with("effort ") => "How many minutes, including any travel?",
                 "duration now" => "How many minutes do you have?",
                 "place" => "Enter a context label such as home or office.",
                 "zone" => "Enter a timezone such as Europe/London.",
@@ -602,13 +820,124 @@ pub fn route(
         }
         return Ok(page);
     }
+    let followup = session.pending.as_ref().and_then(|(old, new, _)| {
+        rows(new)
+            .into_iter()
+            .find(|r| {
+                r.id.starts_with("C-")
+                    && r.f("allocation").starts_with("pending ")
+                    && intent::notice(*r).is_none()
+                    && !rows(old)
+                        .iter()
+                        .any(|v| v.id == r.id && v.f("allocation") == r.f("allocation"))
+            })
+            .map(|r| r.id.to_string())
+    });
     session.guard = expected;
     let mut answer = session.run_checked(path, &cmd, receipt, authorized)?;
-    if session.pending.is_some() && answer.ends_with("/confirm or /cancel") {
+    if cmd == "/confirm"
+        && answer == "Saved"
+        && let Some(changed) = followup
+    {
+        let data = read(path)?;
+        if let Some(r) = rows(&data).into_iter().find(|r| {
+            r.active()
+                && r.id == changed
+                && r.id.starts_with("C-")
+                && r.f("allocation").starts_with("pending ")
+                && intent::notice(*r).is_none()
+        }) {
+            return Ok(page(
+                &format!(
+                    "Saved. How far ahead will you know the time for {}?",
+                    r.title
+                ),
+                &[("Choose notice", &format!(":lead {}", r.id))],
+            ));
+        }
+    }
+    if let Some((before, after, _)) = &session.pending
+        && answer.ends_with("/confirm or /cancel")
+    {
+        let records = rows(after);
+        answer = answer
+            .lines()
+            .map(|line| {
+                let words = line.split_whitespace().collect::<Vec<_>>();
+                if let [verb @ ("Change" | "/edit" | "Complete"), id, tail @ ..] = words.as_slice()
+                    && let Some(r) = records.iter().find(|r| r.id == id.trim_end_matches('?'))
+                {
+                    if *verb == "Complete" {
+                        return format!("Complete {}?", r.title);
+                    }
+                    if tail == ["status", "dropped"] {
+                        return format!("Drop {}?", r.title);
+                    }
+                    return format!("{} · {}", r.title, tail.join(" "));
+                }
+                if line.starts_with("Possible duplicate")
+                    && let Some(r) = rows(before).iter().find(|r| line.contains(r.id))
+                {
+                    return format!(
+                        "Possible duplicate of {}. Confirm only for a separate item.",
+                        r.title
+                    );
+                }
+                line.to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         return Ok((
             answer,
             grid(&[("Confirm", "/confirm"), ("Cancel", "/cancel")]),
         ));
+    }
+    if cmd.starts_with("/edit ")
+        && let Some(id) = cmd.split_whitespace().nth(1)
+        && let Some(r) = rows(&read(path)?).into_iter().find(|r| r.id == id)
+    {
+        answer = format!("Updated {}", r.title);
+    }
+    if cmd.starts_with("/profile ")
+        && let Some((name, val)) = cmd[9..].split_once('=')
+    {
+        let label = match name {
+            "daily_review" => "Morning review",
+            "smart_alerts" => "Smart reminders",
+            "review_hour" => "Review hour",
+            "notify_blocks" => "Block alerts",
+            _ => "Preference",
+        };
+        answer = format!("{label} · {val}");
+    }
+    if cmd.starts_with("/edit ") && cmd.contains(" notice_days ") {
+        return Ok(("Saved notification timing.".into(), home()));
+    }
+    if cmd.starts_with("/answer ") {
+        let a = read(path)?;
+        let _ = planning::today(path, &a);
+        let (next, k) = yesterday(path, &a)?;
+        return Ok((format!("{answer}\n\n{next}"), k));
+    }
+    if cmd == "/horizon" || cmd.starts_with("/preview ") && answer.matches("# ").count() > 1 {
+        let a = read(path)?;
+        let mut days = vec![];
+        for line in answer.lines() {
+            if let Some(day) = line
+                .strip_prefix("# ")
+                .and_then(|v| v.parse::<NaiveDate>().ok())
+            {
+                days.push(vec![(
+                    day.format("%a %e %b").to_string(),
+                    format!("/preview {day}"),
+                )]);
+            }
+        }
+        days.push(vec![("Menu".into(), "/menu".into())]);
+        return Ok((schedule_page(&a, &answer).0, days));
+    }
+    if cmd == "/today" || cmd.starts_with("/preview ") {
+        return Ok(schedule_page(&read(path)?, &answer));
     }
     if cmd.starts_with("/now") || cmd.starts_with("/track ") || cmd.starts_with("/adjust ") {
         let data = read(path)?;
@@ -650,4 +979,248 @@ pub fn route(
         ));
     }
     Ok((answer, home()))
+}
+
+fn yesterday(path: &Path, a: &Files) -> Result<Page> {
+    let open = intent::outstanding(path, a)?;
+    let Some((date, key)) = open.first() else {
+        return Ok(page(
+            "✅ Yesterday reviewed. Today's plan reflects your answers.",
+            &[("Today", "/today"), ("What now?", "/now")],
+        ));
+    };
+    let all = rows(a);
+    let r = all
+        .iter()
+        .find(|r| r.id == activity::base(key))
+        .ok_or("Missing item")?;
+    let work = r.id.starts_with("C-");
+    let action = |title: &str, verb: &str| {
+        (
+            title.into(),
+            guard(a, &format!("/answer {date} {key} {verb}")),
+        )
+    };
+    let mut keys = vec![vec![
+        action(if work { "All handled" } else { "✅ Done" }, "done"),
+        action(if work { "No work" } else { "Not done" }, "missed"),
+    ]];
+    if work || r.id.starts_with("T-") {
+        keys.push(vec![(
+            if work {
+                "Work remains"
+            } else {
+                "Partially done"
+            }
+            .into(),
+            guard(
+                a,
+                &format!(
+                    ":ask {} {date} {key}",
+                    if work { "carry" } else { "partial" }
+                ),
+            ),
+        )]);
+    }
+    if r.id.starts_with("T-") {
+        keys.push(vec![(
+            "No longer needed".into(),
+            guard(a, &format!("/edit {} status dropped", r.id)),
+        )]);
+    }
+    keys.push(vec![
+        action("Skip question", "skip"),
+        ("Later".into(), "/menu".into()),
+    ]);
+    Ok((
+        format!(
+            "☀️ Yesterday · {} remaining\n\n{}\n{}",
+            open.len(),
+            r.title,
+            if work {
+                "Does anything need carrying forward?"
+            } else {
+                "Did you finish this?"
+            }
+        ),
+        keys,
+    ))
+}
+fn choices(path: &Path, a: &Files, arg: &str) -> Result<Page> {
+    let (offset, mode) = arg.split_once(' ').unwrap_or(("0", arg));
+    let i = offset.parse::<usize>()?;
+    let (capacity, queue) = planning::queue(path, a, i)?;
+    let all = rows(a);
+    let mut keys = vec![];
+    let immediate = i == 0 && matches!(mode, "5" | "30" | "low");
+    let ready = schedule::ready_now(a, &all, mode.parse().unwrap_or(1440))?;
+    for key in queue {
+        let Some(r) = all.iter().find(|r| r.id == activity::base(&key)) else {
+            continue;
+        };
+        let Some(minutes) = (if immediate {
+            ready(*r)
+        } else {
+            Some(r.minutes())
+        }) else {
+            continue;
+        };
+        if match mode {
+            "low" => r.f("energy") != "low",
+            "important" => !matches!(r.f("priority"), "P0" | "P1"),
+            "personal" => r.f("kind") != "optional",
+            "all" => false,
+            _ => minutes > mode.parse::<usize>()?,
+        } {
+            continue;
+        }
+        keys.push(vec![(
+            format!(
+                "{} · {} min",
+                r.title.chars().take(38).collect::<String>(),
+                minutes
+            ),
+            format!(":item {key}"),
+        )]);
+        if keys.len() == 10 {
+            break;
+        }
+    }
+    let d = clock(a)?.date_naive() + Duration::days(i as i64);
+    let title = format!(
+        "{} · {}h {:02}m before flexible work and buffers\n{}",
+        d.format("%a, %e %b"),
+        capacity / 60,
+        capacity % 60,
+        if keys.is_empty() {
+            "No matching activities."
+        } else if immediate {
+            "Fits now. Select an activity to adjust it."
+        } else {
+            "Ranked alternatives for this day. Select one to adjust it."
+        }
+    );
+    let mut nav = vec![];
+    if i > 0 {
+        nav.push(("Previous day".into(), format!(":queue {} {mode}", i - 1)))
+    }
+    if i < 29 {
+        nav.push(("Next day".into(), format!(":queue {} {mode}", i + 1)))
+    }
+    keys.push(nav);
+    keys.push(vec![
+        ("Other choices".into(), ":options".into()),
+        ("Menu".into(), "/menu".into()),
+    ]);
+    Ok((title, keys))
+}
+fn schedule_page(a: &Files, text: &str) -> Page {
+    let all = rows(a);
+    let mut keys = vec![];
+    let mut out = String::new();
+    let mut period = "";
+    for line in text.lines() {
+        if let Some(date) = line
+            .strip_prefix("# ")
+            .and_then(|s| s.parse::<NaiveDate>().ok())
+        {
+            out += &format!("\n📅 {}\n", date.format("%A, %e %B"));
+            period = "";
+            continue;
+        }
+        if let Some((s, e, key)) = rolling::block(line)
+            && let Some(r) = all.iter().find(|r| r.id == activity::base(key))
+        {
+            let part = if s < 720 {
+                "Morning"
+            } else if s < 1020 {
+                "Afternoon"
+            } else {
+                "Evening"
+            };
+            if period != part {
+                out += &format!("\n{part}\n");
+                period = part;
+            }
+            let icon = match r.f("priority") {
+                "P0" => "🔴 ",
+                "P1" => "🟠 ",
+                _ => "",
+            };
+            let start = schedule::time(s);
+            let label = if line.contains("[provisional]") {
+                " (estimate)"
+            } else if line.contains("[locked]") {
+                " 🔒"
+            } else {
+                ""
+            };
+            out += &format!("{start}–{} · {icon}{}{label}\n", schedule::time(e), r.title);
+            if keys.len() < 85 {
+                keys.push(vec![(
+                    format!("{start} · {}", r.title.chars().take(38).collect::<String>()),
+                    guard(a, &format!(":item {key}")),
+                )])
+            }
+        } else if !line.is_empty()
+            && !line.starts_with("Previously reviewed")
+            && !line.starts_with("Model-reviewed")
+        {
+            out += line;
+            out.push('\n');
+        }
+    }
+    keys.push(vec![
+        ("Adjust".into(), ":adjust".into()),
+        ("Alternatives".into(), ":options".into()),
+    ]);
+    keys.push(vec![("Menu".into(), "/menu".into())]);
+    (out.trim().into(), keys)
+}
+pub fn friendly(text: &str) -> String {
+    text.lines()
+        .filter(|l| {
+            !l.starts_with("Previously reviewed plan.") && !l.starts_with("Model-reviewed outlook.")
+        })
+        .map(|l| {
+            l.split_whitespace()
+                .filter(|v| {
+                    let token = v.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+                    let mut parts = token.split('-');
+                    !(matches!(
+                        parts.next(),
+                        Some("T" | "C" | "PRJ" | "R" | "P" | "A" | "I" | "G" | "M" | "S" | "F")
+                    ) && parts
+                        .next()
+                        .is_some_and(|d| d.len() == 8 && d.bytes().all(|c| c.is_ascii_digit())))
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace(
+            "Local estimate (no model review).",
+            "📝 Provisional schedule",
+        )
+        .replace("/confirm or /cancel", "Choose Confirm or Cancel.")
+        .replace("See /outlook.", "See Planning → Conflicts.")
+        .replace("available_windows", "available hours")
+        .replace("estimate_min", "estimated minutes")
+        .replace("remaining_min", "remaining minutes")
+        .replace("period_days", "days each month")
+        .replace("notice_days", "days of notice")
+        .replace("next_due", "next due")
+        .replace(
+            "allocation pending weekends",
+            "one weekend appointment, minutes",
+        )
+        .replace("provisional flex weekdays", "estimated weekday minutes")
+        .replace(
+            "provisional pending weekends",
+            "estimated weekend allowance, minutes",
+        )
+        .replace("allocation flex weekdays", "flexible minutes per weekday")
+        .replace("allocation flex", "flexible work on")
+        .replace("allocation pending", "one appointment per week on")
 }

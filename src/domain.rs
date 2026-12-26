@@ -1,5 +1,6 @@
 use super::*;
-pub const TYPES: [(&str, &str); 10] = [
+pub const TYPES: [(&str, &str); 11] = [
+    ("P", "people"),
     ("T", "tasks"),
     ("C", "calendar"),
     ("R", "recurring"),
@@ -171,6 +172,20 @@ fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result
     if !target.is_empty() {
         let day = |d: &str| d.trim().parse::<NaiveDate>().is_ok();
         let valid = match key.to_lowercase().as_str() {
+            "trigger" | "released" if !(owner.starts_with("R-") || owner.starts_with("T-")) => {
+                false
+            }
+            "kind" => matches!(target, "optional" | "obligation" | "routine" | "workload"),
+            "effect" => {
+                owner.starts_with("P-")
+                    && matches!(
+                        target,
+                        "available" | "unavailable" | "opportunity" | "birthday" | "coordinate"
+                    )
+            }
+            "period_days" => owner.starts_with("R-") && intent::period(target).is_some(),
+            "notice_days" => target.parse::<u16>().is_ok_and(|n| n <= 365),
+            "released" => day(target),
             "session_type" => owner.starts_with("R-") && matches!(target, "focus" | "routine"),
             "available_windows" => target
                 .split(',')
@@ -318,9 +333,18 @@ pub fn add(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
         r.id.starts_with(&format!("{ty}-"))
             && !matches!(r.f("status"), "done" | "dropped")
             && r.title.trim().eq_ignore_ascii_case(title.trim())
-            && ["due", "date", "project", "start", "cadence"]
-                .iter()
-                .all(|k| r.f(k) == field(&record, k))
+            && [
+                "due",
+                "date",
+                "project",
+                "start",
+                "cadence",
+                "participants",
+                "effect",
+                "period_days",
+            ]
+            .iter()
+            .all(|k| r.f(k) == field(&record, k))
     }) {
         return Ok(format!("Existing {} {}", r.id, r.title));
     }
@@ -352,6 +376,11 @@ pub fn done(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
             .split_once('@')
             .ok_or("Specify occurrence ID@YYYY-MM-DD-01")?;
         let day: NaiveDate = occ.get(..10).ok_or("Bad occurrence")?.parse()?;
+        if let Some((start, end)) = intent::bounds(*r, day)
+            && (day < start || day > end || intent::fulfilled(a, *r, day))
+        {
+            return fail("Already complete or outside this window");
+        }
         let times = schedule::daily_count(*r);
         if !(1..=times).any(|n| occ == format!("{day}-{n:02}")) || day > d {
             return fail("Invalid occurrence");
@@ -367,6 +396,9 @@ pub fn done(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
             other == key || completed.contains(&other)
         });
         let next = schedule::next(r.f("cadence"), day).filter(|n| {
+            if !r.f("period_days").is_empty() {
+                return false;
+            }
             all_done
                 && !r
                     .f("next_due")

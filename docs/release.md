@@ -53,3 +53,8 @@ For alpha.6 verify previews with unknown event times, weekly capacity,
 single-date changes, conflicting assignments, workload accounting and
 Telegram wake-ups. Verify model interpretation with fictional data. Repeat
 local approval after the tool description and planning policy changes.
+
+For alpha.7 verify short-window alternatives, workload expiry, missed one-time
+tasks, monthly triggers, people, date prompts, review answers and undo. Check
+both reminder switches default off. Reapprove the model per workspace. Keep
+live Pi and disposable bot qualification separate from simulated transport.

@@ -1218,3 +1218,192 @@ fn calendar_buttons_confirm_and_undo_one_decision() {
     send("/confirm");
     assert_eq!(Repo::open(path).unwrap().read().unwrap(), data);
 }
+
+#[test]
+fn external_events_constrain_only_matching_people() {
+    let (_temp, mut a) = live_sample();
+    let day = clock(&a).unwrap().date_naive() + chrono::Duration::days(1);
+    go(
+        &mut a,
+        &format!(
+            "/add P Studio unavailable | participants=band | date={day} | effect=unavailable | start=08:00 | end=15:00"
+        ),
+    );
+    go(
+        &mut a,
+        &format!(
+            "/add P Visitor | participants=band | date={day} | effect=opportunity | start=17:00 | end=19:00"
+        ),
+    );
+    go(
+        &mut a,
+        "/add T Rehearse | participants=band | estimate_min=30",
+    );
+    go(&mut a, "/add T Solo | estimate_min=30");
+    let plan = go(&mut a, "/preview tomorrow");
+    assert!(
+        plan.contains("17:00-17:30")
+            && plan.contains("08:00-08:30")
+            && !plan.contains("Visitor")
+            && !plan.contains("unavailable"),
+        "{plan}"
+    );
+}
+#[test]
+fn missed_weekday_routine_never_forces_weekend_work() {
+    let (_temp, mut a) = live_sample();
+    go(
+        &mut a,
+        "/add R Office | cadence=weekdays | next_due=2020-01-01 | kind=workload",
+    );
+    go(&mut a, "/add C Shift | allocation=flex weekdays 180");
+    go(&mut a, "/add T File claim | priority=P0 | due=2020-01-01");
+    let f = rolling::Timeline::build(&a, &planning::Advice::default()).unwrap();
+    for (i, page) in f.days.iter().enumerate() {
+        let weekday = constraints::applies("weekdays", f.first + chrono::Duration::days(i as i64));
+        assert_eq!(page.contains("Office"), weekday, "{page}");
+        assert_eq!(
+            page.contains("[flexible] Shift") || page.contains("Shift needs"),
+            weekday,
+            "{page}"
+        );
+    }
+    assert!(f.days[0].contains("File claim"));
+}
+#[test]
+fn monthly_trigger_completion_resets_and_quiet_hours_apply() {
+    use chrono::Datelike;
+    let (temp, mut a) = live_sample();
+    let day = clock(&a).unwrap().date_naive();
+    let period = format!("{}-{}", day.day(), day.day());
+    go(
+        &mut a,
+        &format!("/add R Send form | trigger=receipt | period_days={period} | estimate_min=10"),
+    );
+    let id = rows(&a)[0].id.to_string();
+    go(&mut a, "/profile smart_alerts=yes");
+    let notices = |a: &Files, d: NaiveDate, h| {
+        intent::alerts(temp.path(), a, d.and_hms_opt(h, 0, 0).unwrap()).unwrap()
+    };
+    assert!(notices(&a, day, 3).is_empty());
+    assert!(
+        notices(&a, day, 9)
+            .iter()
+            .any(|n| n.text.contains("receipt"))
+    );
+    assert!(
+        !planning::today(temp.path(), &a)
+            .unwrap()
+            .contains("Send form")
+    );
+    go(&mut a, &format!("/edit {id} released {day}"));
+    assert!(
+        planning::today(temp.path(), &a)
+            .unwrap()
+            .contains("Send form")
+    );
+    assert!(
+        notices(&a, day, 9)
+            .iter()
+            .any(|n| n.text.contains("Last day"))
+    );
+    go(&mut a, &format!("/done {id}@{day}-01"));
+    assert!(notices(&a, day, 9).is_empty());
+    assert!(!intent::ready(
+        rows(&a)[0],
+        day + chrono::Duration::days(32)
+    ));
+}
+#[test]
+fn morning_answers_resume_from_local_evidence() {
+    let (temp, mut a) = live_sample();
+    let yesterday = clock(&a).unwrap().date_naive().pred_opt().unwrap();
+    go(&mut a, "/add T Label parcels");
+    go(&mut a, "/add T Choose stamps | kind=optional");
+    let id = rows(&a)[0].id.to_string();
+    let other = rows(&a)[1].id.to_string();
+    a.insert(
+        format!("schedule/{yesterday}.md"),
+        format!("10:00-10:30 {id} Label parcels\n11:00-11:20 {other} Choose stamps"),
+    );
+    go(&mut a, "/profile daily_review=yes");
+    let p = temp.path();
+    let repo = Repo::open(p).unwrap();
+    repo.save(&repo.read().unwrap(), &a, "Fixture").unwrap();
+    drop(repo);
+    assert_eq!(intent::outstanding(p, &a).unwrap().len(), 1);
+    let mut session = Session::default();
+    let (_, keys) = menu::route(&mut session, p, ":yesterday", "[tg:1:1]", || Ok(true)).unwrap();
+    let done = &keys[0][0].1;
+    menu::route(&mut session, p, done, "[tg:1:2]", || Ok(true)).unwrap();
+    let updated = Repo::open(p).unwrap().read().unwrap();
+    assert!(intent::outstanding(p, &updated).unwrap().is_empty());
+    assert!(updated["data/completed.md"].contains(&yesterday.to_string()));
+    assert!(!menu::friendly(&format!("Added {id} Label parcels")).contains(&id));
+}
+#[test]
+fn delayed_notice_and_birthday() {
+    let (_temp, mut a) = live_sample();
+    go(
+        &mut a,
+        "/add C Session | allocation=pending weekends 75 | notice_days=1",
+    );
+    let d: NaiveDate = "2030-05-04".parse().unwrap();
+    assert!(!calendar::due_question(
+        rows(&a)[0],
+        d - chrono::Duration::days(2)
+    ));
+    assert!(calendar::due_question(
+        rows(&a)[0],
+        d - chrono::Duration::days(1)
+    ));
+    go(&mut a, "/add P Rowan | date=2000-05-04 | effect=birthday");
+    go(&mut a, "/profile smart_alerts=yes");
+    let alerts = intent::alerts(_temp.path(), &a, d.and_hms_opt(10, 0, 0).unwrap()).unwrap();
+    assert!(alerts.iter().any(|n| n.text.contains("Birthday")));
+}
+
+#[test]
+fn short_queue_checks_present_availability_and_move_preserves_deadline() {
+    let (tmp, mut a) = live_sample();
+    let today = clock(&a).unwrap().date_naive();
+    go(
+        &mut a,
+        &format!("/add T Quick sketch | estimate_min=5 | energy=low | due={today}"),
+    );
+    go(
+        &mut a,
+        "/add T Evening call | estimate_min=5 | energy=low | available_windows=17:00-19:00",
+    );
+    let p = tmp.path();
+    let repo = Repo::open(p).unwrap();
+    repo.save(&repo.read().unwrap(), &a, "Fixture").unwrap();
+    drop(repo);
+    let mut session = Session::default();
+    let mut tap = |input: &str, n| {
+        menu::route(&mut session, p, input, &format!("[tg:1:{n}]"), || Ok(true))
+            .unwrap()
+            .1
+    };
+    let keys = tap(":queue 5", 1);
+    assert!(keys[0][0].0.contains("Quick sketch"));
+    assert!(
+        !keys
+            .iter()
+            .flatten()
+            .any(|(name, _)| name.contains("Evening call"))
+    );
+    let item = tap(&keys[0][0].1, 2);
+    let change = &item
+        .iter()
+        .flatten()
+        .find(|(label, _)| label == "Move task")
+        .unwrap()
+        .1;
+    let dates = tap(change, 3);
+    tap(&dates[0][1].1, 4);
+    let updated = Repo::open(p).unwrap().read().unwrap();
+    let r = rows(&updated)[0];
+    assert_eq!(r.f("work_date"), today.succ_opt().unwrap().to_string());
+    assert_eq!(r.f("due"), today.to_string());
+}

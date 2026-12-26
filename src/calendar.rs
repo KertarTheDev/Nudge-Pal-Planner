@@ -92,7 +92,9 @@ pub fn warnings(a: &Files, advice: &planning::Advice, first: NaiveDate) -> Vec<S
                 .map(|n| first + Duration::days(n))
                 .find(|d| rule.matches(r, *d) && !settled(r, *d))
         {
-            let question = if d <= first + Duration::days(2) {
+            let question = if intent::notice(r).is_none() {
+                "How many days ahead will you know the time?"
+            } else if due_question(r, first) {
                 "Has the organizer confirmed a date and time?"
             } else {
                 "Time to be confirmed."
@@ -107,6 +109,17 @@ pub fn warnings(a: &Files, advice: &planning::Advice, first: NaiveDate) -> Vec<S
         }
     }
     lines
+}
+pub fn due_question(r: Row, day: NaiveDate) -> bool {
+    let Some(lead) = intent::notice(r) else {
+        return false;
+    };
+    let Some(rule) = rule(r.f("allocation")).filter(|v| v.pending) else {
+        return false;
+    };
+    (0..=lead)
+        .map(|n| day + Duration::days(n))
+        .any(|d| rule.matches(r, d) && !settled(r, d))
 }
 fn monday(d: NaiveDate) -> NaiveDate {
     d - Duration::days(d.weekday().num_days_from_monday().into())

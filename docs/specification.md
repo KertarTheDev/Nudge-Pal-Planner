@@ -123,3 +123,14 @@ capacity. Hold one contiguous opening per pending calendar week, with no
 invented start or notification. Replace that allowance with the confirmed
 interval for the week. Count flexible effort and pending capacity separately.
 Wake Telegram request and delivery workers after durable queue writes.
+
+## Telegram-first planning
+
+Use a shared calendar for fixed commitments, movable workload and pending
+allowances. External events affect matching people only. Distinguish bounded
+periods and conditional obligations from one-time backlog and optional work.
+Build contextual choices from feasible candidates across the rolling horizon.
+Keep per-day evidence for restartable morning review. Record answers in Git.
+Offer opt-in local reminders and review, respecting quiet hours and notice
+lead times. Hide identifiers in Telegram results and keep actions bound to
+the account, revision and applicable item.

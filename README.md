@@ -12,10 +12,23 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-This guide covers **1.0.0-alpha.6**. Older ZIP releases use Kilo.
+This guide covers **1.0.0-alpha.7**. Older ZIP releases use Kilo.
 When upgrading an existing Linux installation, repeat /approve-model for each
 workspace after selecting your model and background settings. See the
 [upgrade guide](package/README.md#upgrade-from-alpha1).
+
+## Planning with other people
+
+A visitor in town creates a chance to meet. A confirmed meeting reserves time.
+Use **People** to record availability and **Planning > Daily queues** to compare
+alternatives around appointments. Try **5 minutes**, **30 minutes** or **Low
+energy** for something you can start now. **Move task** defers work without
+changing its deadline. Unfinished weekday hours no longer create weekend debt.
+
+Under **Reminders**, enable **Morning review** to check yesterday one item at
+a time. Enable **Smart reminders** separately for birthdays, closing task
+windows and upcoming appointments. Both are off by default. See the
+[examples and limits](package/README.md#daily-queues-and-reminders).
 
 ## Using Telegram
 

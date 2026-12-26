@@ -140,10 +140,12 @@ pub fn adjust(a: &mut Files, arg: &str) -> Result<String> {
 pub struct Timeline {
     pub first: NaiveDate,
     pub days: Vec<String>,
+    pub queues: Vec<Vec<String>>,
+    pub capacity: Vec<usize>,
     pub summary: String,
     pub alerts: Vec<String>,
 }
-fn block(line: &str) -> Option<(usize, usize, &str)> {
+pub fn block(line: &str) -> Option<(usize, usize, &str)> {
     let mut words = line.trim_start_matches("[locked] ").split_whitespace();
     let (s, e) = schedule::window(words.next()?)?;
     Some((s, e, words.next()?))
@@ -153,6 +155,8 @@ impl Timeline {
         let first = clock(a)?.date_naive();
         let allocation = schedule::simulate(a, advice)?;
         let mut days = Vec::with_capacity(30);
+        let mut queues = Vec::new();
+        let mut capacity = Vec::new();
         let mut held = [0; 5];
         let mut summary = planning::outlook(a, first)?;
         let mut alerts = calendar::warnings(a, advice, first);
@@ -163,6 +167,8 @@ impl Timeline {
         for (i, day) in allocation.into_iter().enumerate() {
             totals[i / 7] += day.flexible;
             held[i / 7] += day.pending;
+            queues.push(day.queue);
+            capacity.push(day.capacity);
             days.push(day.text);
         }
         for (i, text) in days.iter().enumerate() {
@@ -224,6 +230,10 @@ impl Timeline {
                 .split_whitespace()
                 .next()
                 .and_then(|v| v.parse::<NaiveDate>().ok());
+            if !intent::ready(r, first) {
+                summary += &format!("Waiting for {}: {}\n", r.f("trigger"), r.title);
+                continue;
+            }
             let urgent = matches!(r.f("priority"), "P0" | "P1")
                 || due.is_some_and(|d| d < first + Duration::days(30));
             let Some(&(i, end)) = placed.get(r.id) else {
@@ -283,6 +293,8 @@ impl Timeline {
         summary += &alerts_text;
         Ok(Self {
             first,
+            queues,
+            capacity,
             days,
             summary,
             alerts,

@@ -216,3 +216,14 @@ The first trial exposed missing flexible minutes in monthly totals. A
 regression test now checks seven days of flexible work and the separate
 weekly pending allowance. Local Telegram simulations check both worker
 notifications and calendar confirmation and undo.
+
+## Alpha.7
+
+In two fictional OpenRouter trials with Qwen4 35B and a 100k context budget,
+the model proposed recording a visitor as an opportunity and releasing an
+existing monthly task when its condition occurred. The first visitor proposal
+included an unnecessary trigger. After tightening field validation the repeat
+used only the relevant opportunity fields. Proposals were deliberately
+discarded before confirmation. The schedule retained the overdue one-time
+task, weekday workload and linked participant restrictions. This does not
+qualify unattended Telegram delivery or a particular LAN server.

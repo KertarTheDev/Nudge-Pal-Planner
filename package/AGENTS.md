@@ -57,3 +57,13 @@ date. Use "YYYY-MM-DD HH:MM-HH:MM" for the confirmed interval including
 travel, "YYYY-MM-DD 120" for remaining flexible minutes on one date,
 "YYYY-MM-DD 0" to skip, or "YYYY-MM-DD clear" to remove an override.
 Do not duplicate the event. A pending allowance never establishes a time.
+
+Use P for another person's availability. Include participants, date, start,
+end and effect (available, unavailable, opportunity or birthday). Use C only
+when the user commits. Link joint activities by participants. Never carry a
+weekday workload into a weekend. Ask when a pending time becomes known and
+set notice_days. Respect quiet hours. Use R with period_days (e.g. 5-15)
+for a monthly window and trigger for a condition. Wait for confirmation of
+the condition. Use T for one-time deliverables, with kind optional for
+interests. Preserve recovery time and consider energy, travel and rare
+opportunities before suggesting alternatives. Ask before making assumptions.

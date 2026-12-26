@@ -193,6 +193,61 @@ and saved schedule slots are decisions recorded in data/activity-log.md in
 the private Git workspace. Review reports postponements, saved slots and
 time since recorded progress. Untracked work can still be marked done.
 
+## Daily queues and reminders
+
+Open Planning > Daily queues. Choose a filter and browse days. Capacity is
+the time available after hard constraints, before flexible work and buffers.
+The first ten matching alternatives share this capacity. They may compete for
+the same slot. Today's short and low energy lists check the current time.
+Select a task and use Move task to set the earliest work date through the
+following week. Its original deadline still counts.
+
+Use People to record a visitor, a birthday or unavailable hours. Match
+participants or environment labels on the task or its project. Unavailability
+blocks only linked activities. Opportunities influence placement without
+reserving your own time. Record a fixed appointment separately once agreed.
+Example terminal entries with fictional dates follow.
+
+```text
+/add P Visitor in town | participants=Rowan | effect=opportunity | date=2030-05-02 | start=13:00 | end=16:00
+/add T Tour exhibit | participants=Rowan | kind=optional | estimate_min=45
+/add P Rowan | date=2000-05-04 | effect=birthday
+/add C Studio shift | allocation=flex weekdays 180
+/add C Workshop | allocation=pending weekends 75 | notice_days=2
+/add R Submit reading | period_days=20-31 | estimate_min=10
+/add R File statement | period_days=1-15 | trigger=deposit received | estimate_min=25
+```
+
+Use When will I know? on a pending event to choose when to ask for a time.
+Set one date confirms a specific occurrence. Flexible shifts expire each day.
+An unfinished one-time task stays active. Use kind=optional for a personal
+idea that need not appear in yesterday's review. Monthly windows are inclusive
+and clamp to the last day in short months. Press Condition met when the
+trigger happens. A monthly release resets next month. There is no automatic
+monitoring of external accounts.
+
+Under Reminders turn on Morning review and Smart reminders independently.
+Both default to off. The local worker can send item titles and final questions
+to your private Telegram cloud chat without a model. It checks birthdays,
+opportunities, upcoming appointments within 30 minutes, unresolved dates,
+task deadlines and monthly windows. Set the timezone first. Defaults allow
+delivery from 08:00 until 22:00 local time. For an earlier review try
+
+```text
+/profile notify_from=7
+/profile review_hour=7
+/profile daily_review=yes
+/profile smart_alerts=yes
+```
+
+Review > Yesterday uses the previous day's local forecast history or a saved
+schedule. A new installation may have no history yet. Answer one item at a
+time. Partial work can retain remaining minutes. Explicitly carry unfinished
+shift work as a separate task. Answers update Git and the rolling allocation.
+The bot keeps up to a month of local schedule history. Missed notifications
+can expire during an outage or after a schedule change. Check the plan directly
+for critical deadlines.
+
 ## Optional review and notifications
 
 Use /month 2030-05 to see a strategic outline and /review to find blocked projects,
@@ -373,8 +428,8 @@ to release it. If you finished part of an interrupted task, record /edit ID rema
 The live plan updates automatically. Completed and locked blocks remain. Elapsed unconfirmed work can
 move forward. Time passing never marks a task done. Energy windows are preferences.
 Enter a completion as /done ID 25 or /done ID@YYYY-MM-DD-02 10 for a second daily
-occurrence. The last number is actual minutes. Use skip_policy=skip missed to
-avoid automatic catch-up of overdue recurring work. Review exceptions manually
+occurrence. The last number is actual minutes. Missed routines expire by default. Use skip_policy=catch up to request recovery.
+Workload hours expire even with this setting. Review exceptions manually
 when postponing onto an already occupied recurrence date.
 
 ### Shared availability and project routines
@@ -488,7 +543,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 through alpha.5 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 through alpha.7 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.

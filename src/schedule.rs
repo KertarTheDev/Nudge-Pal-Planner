@@ -34,7 +34,7 @@ fn occurs(r: Row, d: NaiveDate) -> bool {
     if let Some(value) = exception(r, d) {
         return value;
     }
-    let fixed = r.id.starts_with("C-");
+    let fixed = r.id.starts_with("C-") || r.id.starts_with("P-");
     let rule = r.f(if fixed { "repeats" } else { "cadence" });
     let anchor = r
         .f(if fixed { "date" } else { "next_due" })
@@ -47,8 +47,11 @@ fn occurs(r: Row, d: NaiveDate) -> bool {
     {
         return false;
     }
+    if rule == "yearly" {
+        return anchor.is_some_and(|a| a.month() == d.month() && a.day() == d.day());
+    }
     if let Some(a) = anchor {
-        if a == d {
+        if a == d && (!constraints::valid_days(rule) || constraints::applies(rule, d)) {
             return true;
         }
         if let Some(b) = next(rule, a) {
@@ -83,19 +86,10 @@ fn eligible<'a>(all: &[Row<'a>], r: Row<'a>) -> bool {
                     .any(|t| t.id == x.trim() && t.f("status") == "done")
         }))
 }
-pub fn recommend(a: &Files, arg: &str) -> Result<String> {
-    recommend_with(a, arg, &Advice::default())
-}
-pub fn recommend_with(a: &Files, arg: &str, advice: &Advice) -> Result<String> {
-    let mut args = arg.split_whitespace();
-    let mut mins = args.next().unwrap_or("30").parse::<usize>()?;
-    let energy = args.next().unwrap_or("");
-    let context = args.next().unwrap_or("");
-    let all = rows(a);
+fn free_now(a: &Files, all: &[Row], mut mins: usize) -> Result<usize> {
     let now = clock(a)?;
     let today = now.date_naive();
     let start = now.hour() as usize * 60 + now.minute() as usize;
-    let learned = medians(a);
     let profile = a.get("data/profile.md").map_or("", String::as_str);
     let mut constrain = |(s, e): (usize, usize)| {
         if start < e {
@@ -126,11 +120,48 @@ pub fn recommend_with(a: &Files, arg: &str, advice: &Advice) -> Result<String> {
     if minute(field(profile, "Typical wake time")).is_some_and(|s| s > start) {
         mins = 0
     }
+    if rolling::Changes::read(profile, now).day(today).busy > start {
+        return Ok(0);
+    }
+    Ok(mins.min(1440 - start))
+}
+pub fn ready_now(a: &Files, all: &[Row], limit: usize) -> Result<impl Fn(Row) -> Option<usize>> {
+    let now = clock(a)?;
+    let day = now.date_naive();
+    let start = now.hour() as usize * 60 + now.minute() as usize;
+    let changes =
+        rolling::Changes::read(a.get("data/profile.md").map_or("", String::as_str), now).day(day);
+    let learned = medians(a);
+    let free = free_now(a, all, limit)?;
+    Ok(move |r: Row| {
+        let n = estimate(r, &learned);
+        (n <= free
+            && n > 0
+            && changes.earliest(r) <= start
+            && availability(all, r, day).iter().all(|w| fits(w, start, n)))
+        .then_some(n)
+    })
+}
+pub fn recommend(a: &Files, arg: &str) -> Result<String> {
+    recommend_with(a, arg, &Advice::default())
+}
+pub fn recommend_with(a: &Files, arg: &str, advice: &Advice) -> Result<String> {
+    let mut args = arg.split_whitespace();
+    let mut mins = args.next().unwrap_or("30").parse::<usize>()?;
+    let energy = args.next().unwrap_or("");
+    let context = args.next().unwrap_or("");
+    let all = rows(a);
+    let now = clock(a)?;
+    let today = now.date_naive();
+    let start = now.hour() as usize * 60 + now.minute() as usize;
+    let learned = medians(a);
+    mins = free_now(a, &all, mins)?;
     let Some(r) = all
         .iter()
         .copied()
         .filter(|r| {
             eligible(&all, *r)
+                && intent::ready(*r, today)
                 && matches!(r.id.split('-').next(), Some("T" | "A"))
                 && estimate(*r, &learned) <= mins
                 && !r
@@ -180,6 +211,12 @@ fn urgent(r: Row, d: NaiveDate) -> bool {
     r.f("priority") == "P0" || due(r).is_some_and(|at| at <= d)
 }
 fn tier(r: Row, d: NaiveDate) -> u8 {
+    if r.f("kind") == "optional" && due(r).is_none() {
+        return 5;
+    }
+    if !r.f("period_days").is_empty() {
+        return 3;
+    }
     match (r.f("priority"), due(r).is_some_and(|at| at <= d)) {
         ("P0", true) => 0,
         ("P1", true) => 1,
@@ -226,6 +263,8 @@ pub struct DayPlan {
     pub text: String,
     pub flexible: usize,
     pub pending: usize,
+    pub queue: Vec<String>,
+    pub capacity: usize,
 }
 pub fn simulate(a: &Files, advice: &Advice) -> Result<Vec<DayPlan>> {
     compute(&mut a.clone(), "today 30", false, advice, true)
@@ -478,6 +517,7 @@ fn compute(
         if start < end {
             free[start..end].fill(true)
         }
+        let mut queue = vec![];
         let mut blocks = vec![];
         let mut retained = Vec::new();
         let changes = adjustments.day(d);
@@ -564,6 +604,7 @@ fn compute(
         if rolling && i % 7 == 0 {
             caught = false;
         }
+        let initial_free = free;
         let capacity = free.iter().filter(|v| **v).count();
         let buffer = (capacity * percent).div_ceil(100);
         let mut budget = capacity - buffer;
@@ -610,6 +651,7 @@ fn compute(
                 let group = r.f("project");
                 (
                     active != Some(r.id),
+                    intent::windows(&all, *r, d, true).is_empty(),
                     last,
                     share.get(group).copied().unwrap_or(0usize),
                     advice.offered.get(r.id).copied(),
@@ -672,7 +714,20 @@ fn compute(
             if !repeated && !r.id.starts_with("T-") || !r.active() {
                 continue;
             }
-            let target = r.f("target_frequency");
+            if !intent::ready(r, d) {
+                continue;
+            }
+            let monthly = intent::bounds(r, d);
+            if let Some((lo, hi)) = monthly
+                && (d < lo || d > hi || intent::fulfilled(a, r, d))
+            {
+                continue;
+            }
+            let target = if monthly.is_some() {
+                "1/month"
+            } else {
+                r.f("target_frequency")
+            };
             let (period, span) = if target.contains("month") {
                 let beginning = d.with_day(1).unwrap();
                 (
@@ -721,11 +776,12 @@ fn compute(
                     *count += 1;
                     continue;
                 }
-                let missed = d == today
+                let missed = r.f("skip_policy") == "catch up"
+                    && r.f("kind") != "workload"
+                    && d == today
                     && occurrence == 1
                     && r.f("next_due").parse::<NaiveDate>().is_ok_and(|x| x < d)
                     && r.f("last_done") != d.to_string()
-                    && r.f("skip_policy") != "skip missed"
                     && !r
                         .f("repeat_until")
                         .parse::<NaiveDate>()
@@ -737,8 +793,6 @@ fn compute(
                         && exception(r, d) != Some(true)
                         && let Some(last) = served.get(r.id)
                         && (d - *last).num_days() < span / goal as i64
-                        && (period + Duration::days(span) - d).num_days()
-                            > goal.saturating_sub(*count) as i64
                     {
                         continue;
                     }
@@ -791,15 +845,14 @@ fn compute(
             {
                 continue;
             }
+            if !intent::ready(task, d) {
+                continue;
+            }
             let left = remaining.entry(task.id).or_insert(estimate(task, &learned));
             if repeated && task.id == r.id {
                 *left = progress(&key, r)
             }
             if *left == 0 {
-                continue;
-            }
-            if budget == 0 {
-                risks.push(format!("{} overflow {}", r.f("priority"), r.title));
                 continue;
             }
             let mut earliest = changes.earliest(task).max(changes.earliest(r));
@@ -856,6 +909,7 @@ fn compute(
             if task.id != r.id {
                 required.extend(availability(&all, task, d));
             }
+            let opportunities = intent::windows(&all, task, d, true);
             let mut suggested = advice.windows(task, d);
             if task.id != r.id {
                 suggested.extend(advice.windows(r, d))
@@ -878,6 +932,37 @@ fn compute(
                 risks.push(format!("Check preferred time for {}", r.id));
             }
             let need = constraints::energy(task.f("energy"));
+            if rolling
+                && !r.project_focus()
+                && intent::ready(task, d)
+                && requested > 0
+                && requested <= capacity - buffer
+                && earliest < 1440
+                && task.f("depends_on").is_empty()
+            {
+                let duration = requested;
+                if initial_free
+                    .windows(duration)
+                    .enumerate()
+                    .skip(earliest)
+                    .any(|(at, w)| {
+                        w.iter().all(|v| *v)
+                            && required.iter().all(|ranges| fits(ranges, at, duration))
+                            && (protected
+                                || suggested.iter().all(|ranges| fits(ranges, at, duration)))
+                    })
+                {
+                    queue.push(if repeated {
+                        key.clone()
+                    } else {
+                        r.id.to_owned()
+                    });
+                }
+            }
+            if budget == 0 {
+                risks.push(format!("{} overflow {}", r.f("priority"), r.title));
+                continue;
+            }
             let late = bounds.get(task.id).is_some_and(|at| {
                 *at <= d.and_hms_opt(0, 0, 0).unwrap() + Duration::minutes(start as i64)
             });
@@ -950,6 +1035,7 @@ fn compute(
                                 if running { *i } else { 0 },
                                 changes.high > start && need == Some("high") && *i >= changes.high,
                                 !suitable(*i, n),
+                                !opportunities.is_empty() && !fits(&opportunities, *i, n),
                                 near && distance > 0,
                                 outside,
                                 i_day == 0 && previous.is_some() && distance > 0,
@@ -1128,6 +1214,8 @@ fn compute(
         );
         changed.insert(format!("schedule/{d}.md"), text.clone());
         output.push(DayPlan {
+            queue,
+            capacity,
             text,
             flexible,
             pending,
@@ -1232,7 +1320,7 @@ pub(crate) fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Wi
                 })
             })
     });
-    std::iter::once(item)
+    let mut required: Vec<Vec<Window>> = std::iter::once(item)
         .chain(parent)
         .chain(shared)
         .filter_map(|r| {
@@ -1248,7 +1336,11 @@ pub(crate) fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Wi
                     .collect(),
             )
         })
-        .collect()
+        .collect();
+    for (s, e) in intent::windows(all, item, day, false) {
+        required.push(vec![(0, s), (e, 1440)])
+    }
+    required
 }
 
 fn preference(text: &str, sleep: usize) -> Option<Window> {

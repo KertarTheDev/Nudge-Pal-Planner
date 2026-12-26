@@ -11,6 +11,7 @@ mod agent;
 mod calendar;
 mod constraints;
 mod domain;
+mod intent;
 mod menu;
 mod planning;
 mod rolling;
@@ -22,7 +23,7 @@ use store::*;
 const COMMANDS: [(&str, &str); 15] = [
     (
         "add",
-        "TYPE title | field=value | field=value. T task, C calendar, G goal, PRJ project, A activity, R recurring, I inbox, S someday, M preference, F feedback. Fields priority P0-P3, due, work_date, date YYYY-MM-DD, start/end HH:MM, repeats, cadence, next_due, target_frequency, estimate_min, project, depends_on, next_action_id, energy, context, checklist separated by semicolons, remind YYYY-MM-DD HH:MM",
+        "TYPE title | field=value | field=value. T task, P external event, C calendar, G goal, PRJ project, A activity, R recurring, I inbox, S someday, M preference, F feedback. Fields priority P0-P3, due, work_date, date YYYY-MM-DD, start/end HH:MM, repeats, cadence, next_due, target_frequency, estimate_min, project, depends_on, next_action_id, energy, context, checklist separated by semicolons, remind YYYY-MM-DD HH:MM",
     ),
     (
         "edit",
@@ -125,6 +126,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
             }
             Ok(format!("Updated {id}"))
         }
+        "/answer" => intent::answer(a, arg),
         "/track" => activity::track(a, arg),
         "/done" => activity::finish(a, arg, date()?),
         "/review" => review(a, None),
@@ -252,6 +254,16 @@ impl Session {
             repo.git(&["rev-parse", "HEAD^"])?;
             self.pending = Some((before.clone(), before, format!("undo:{head}")));
             return Ok(format!("Revert {}? /confirm or /cancel", &head[..10]));
+        }
+        if let Some(raw) = input.strip_prefix("/answer ") {
+            let mut words = raw.split_whitespace();
+            if !intent::outstanding(path, &before)?
+                .iter()
+                .any(|(day, id)| raw.starts_with(&format!("{day} {id} ")))
+                || words.nth(2).is_none()
+            {
+                return fail("Expired review");
+            }
         }
         let mut a = before.clone();
         if !receipt.is_empty() && input.starts_with("/history") {

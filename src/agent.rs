@@ -116,6 +116,12 @@ impl Journal for VolatileJournal<'_> {
     }
 }
 pub const FIELDS: &[&str] = &[
+    "effect",
+    "kind",
+    "trigger",
+    "released",
+    "period_days",
+    "notice_days",
     "allocation",
     "occurrence",
     "participants",
@@ -177,11 +183,11 @@ const TOOLS: [(&str, &str); 5] = [
     ),
     (
         "add",
-        "Create T task, C event, R routine, A activity, I inbox, PRJ project, G goal, S someday, F feedback or M preference. Omit unknowns. Use edit on returned ID for extra fields.",
+        "Create P external availability (effect available, unavailable, opportunity, coordinate or birthday, no trigger), T task, C event, R routine, A activity, I inbox, PRJ project, G goal, S someday, F feedback or M preference. Omit unknowns. Use edit on returned ID for extra fields.",
     ),
     (
         "edit",
-        "Set one field on an existing ID, or id=profile for a profile key. available_windows uses comma-separated ranges e.g. weekdays 17:00-21:00, weekends 00:00-24:00. Use remind for YYYY-MM-DD HH:MM. Use check for checklist progress. For untimed calendar items use allocation or occurrence as in policy. Use tracking with start, pause, resume or extend for explicit timers.",
+        "Set one field on an existing ID, or id=profile for a profile key. available_windows uses comma-separated ranges e.g. weekdays 17:00-21:00, weekends 00:00-24:00. Use remind for YYYY-MM-DD HH:MM. Use check for checklist progress. For untimed calendar items use allocation or occurrence as in policy. Use released=YYYY-MM-DD when a trigger is confirmed, kind=optional for interests and notice_days for an organizer. Use tracking with start, pause, resume or extend for explicit timers.",
     ),
     (
         "done",
@@ -193,6 +199,11 @@ const TOOLS: [(&str, &str); 5] = [
     ),
 ];
 const ADD_FIELDS: &[&str] = &[
+    "participants",
+    "effect",
+    "repeats",
+    "period_days",
+    "trigger",
     "priority",
     "estimate_min",
     "due",

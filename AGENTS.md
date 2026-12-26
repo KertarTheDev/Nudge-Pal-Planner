@@ -13,3 +13,8 @@ Update specification, release docs and workflow together for packaging changes.
 Run cargo fmt --check, cargo clippy, cargo test, release smoke checks and source checks
 (rg --files, rg -n 'agents.md|private/' ., ASCII scan of public documentation).
 Record remaining qualification gaps in docs/roadmap.md.
+
+Telegram is the primary daily interface. Keep source IDs inside opaque actions.
+Maintain forecasts, review checkpoints and reminder state per workspace.
+External availability is context. Only explicit commitments consume capacity.
+Never turn an elapsed workload into debt or elapsed time into completion.

@@ -57,3 +57,13 @@ and keep backups. Do not rely on the alpha for safety-critical reminders.
 - Review model suggestions before saving. Verify on-device scheduling and
   ambiguous event handling with the local server. Unresolved entries can
   make provisional free time optimistic.
+
+## Alpha.7 qualification gaps
+
+Verify the new menus on a physical Pi and a separate test bot with LAN
+inference. Check callback latency, next-day review after midnight, account
+revocation during delivery, quiet hours, time changes and recovery after a
+long network outage. Never start a competing poller on a production token.
+Daily queues are ranked alternatives, capped at ten displayed matches.
+Placement remains greedy. Confirm balance over several weeks. Label matching
+requires explicit shared names. Monthly triggers require user confirmation.
