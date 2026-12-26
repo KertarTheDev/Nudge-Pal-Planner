@@ -372,7 +372,7 @@ impl Bot {
                         let authorized = || Ok(self.account(id)?.is_some_and(|(_, v)| v == rev));
                         let (_finished, cancelled) = std::sync::mpsc::channel::<()>();
                         if !self.token.is_empty()
-                            && (cmd == "/reconsider"
+                            && (matches!(cmd, "/reconsider" | "/rebuild")
                                 || cmd == "/constraints review"
                                 || !cmd.starts_with([':', '/'])
                                 || planning::is_request(cmd))

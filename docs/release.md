@@ -73,3 +73,7 @@ environment. The service unit and existing workspace layout remain compatible.
 For alpha.10 verify hourly reflow, restart, explicit review, new restrictions,
 guided hours and multiline descriptions. Reapprove the updated conversation
 policy for each workspace. No workspace conversion or unit changes are needed.
+
+For alpha.11 exercise changes in peer ranking, deadline pressure, manual
+review and deliberate rebuild. Verify offline fallback retains the reviewed
+week. Renew approval for the revised model policy in each workspace.

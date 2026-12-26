@@ -170,3 +170,14 @@ Recheck confirmed windows, earliest dates, deadlines and interruptions on
 reflow. Minimum duration alone implies no cutoff. Show saved timing fields
 in Telegram and offer a validated whole-session hours edit. Accept multiline
 model descriptions while keeping structured command fields single-line.
+
+## Review and rebuild
+
+Show the existing detailed week to the strategy pass. Use only the live
+allocation for continuity. Prefer previous independent tasks among peers
+before using new focus rankings. Preserve dependency order, deadlines and
+hard eligibility. Explicit /reconsider requests fresh judgment about the
+current week. /rebuild starts without derived placement preferences.
+Retain saved constraints, history and locks. Keep the prior plan during
+inference and on failure. Compare the resulting week with the prior week
+and show up to three task or routine changes in the manual review result.

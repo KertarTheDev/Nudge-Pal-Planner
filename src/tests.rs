@@ -1735,3 +1735,57 @@ fn confirmed_assignment_continues_with_relevant_questions() {
         "{next}"
     );
 }
+
+#[test]
+fn changing_model_focus_keeps_equal_peers_but_yields_to_a_deadline() {
+    for level in ["P1", "P2"] {
+        let (_, mut a) = live_sample();
+        let first = clock(&a).unwrap().date_naive();
+        let day = first.succ_opt().unwrap();
+        for title in [
+            "Prepare exhibit",
+            "Outline lecture",
+            "Catalogue books",
+            "Sort donations",
+        ] {
+            go(
+                &mut a,
+                &format!(
+                    "/add T {title} | priority={level} | earliest_start={day} | estimate_min=60 | available_windows=13:00-15:30"
+                ),
+            );
+        }
+        let initial = rolling::Timeline::build(&a, &planning::Advice::default()).unwrap();
+        let slots = initial.slots();
+        assert_eq!(
+            slots
+                .values()
+                .flatten()
+                .filter(|(d, _, _)| *d == day)
+                .count(),
+            2
+        );
+        let next = rows(&a)
+            .into_iter()
+            .filter(|r| slots[r.id][0].0 > day)
+            .map(|r| r.id.to_owned())
+            .collect::<Vec<_>>();
+        let mut advice = planning::Advice::default();
+        advice
+            .apply(&a, first, &json!({"focus":next,"adjust":[]}).to_string())
+            .unwrap();
+        let fresh = rolling::Timeline::build(&a, &advice).unwrap();
+        assert_ne!(fresh.days[1], initial.days[1]);
+        advice.anchors = slots;
+        let kept = rolling::Timeline::build(&a, &advice).unwrap();
+        assert_eq!(kept.days[1], initial.days[1]);
+        go(
+            &mut a,
+            &format!(
+                "/add T File grant | priority=P0 | due={day} | earliest_start={day} | estimate_min=60 | available_windows=13:00-15:30"
+            ),
+        );
+        let urgent = rolling::Timeline::build(&a, &advice).unwrap();
+        assert!(urgent.days[1].contains("File grant"), "{}", urgent.days[1]);
+    }
+}

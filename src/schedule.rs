@@ -666,39 +666,50 @@ fn compute(
         let mut candidates = all.clone();
         if rolling {
             let tail = &mut candidates[..];
-            let mut flexible: Vec<_> = tail
-                .iter()
-                .copied()
-                .filter(|r| {
-                    !bounds.contains_key(r.id)
-                        && !prerequisites.contains(r.id)
-                        && r.f("depends_on").is_empty()
-                        && priority[r.id] >= 5
-                })
-                .collect();
+            let independent = |r: &Row| {
+                !bounds.contains_key(r.id)
+                    && !prerequisites.contains(r.id)
+                    && r.f("depends_on").is_empty()
+                    && matches!(r.id.split('-').next(), Some("T" | "R" | "A"))
+            };
+            let displaced = |r: &Row| i < 7 && advice.anchor(r.id, d, start).is_none();
+            // Preserve independent peers in their original priority tier.
+            // Leave every dependency and deadline at its topological position.
+            if i < 7 {
+                for level in [2, 4] {
+                    let peer = |r: &Row| independent(r) && priority[r.id] == level;
+                    let mut peers: Vec<_> = tail.iter().copied().filter(peer).collect();
+                    peers.sort_by_key(|r| {
+                        (
+                            active != Some(r.id),
+                            intent::windows(&all, *r, d, true).is_empty(),
+                            displaced(r),
+                        )
+                    });
+                    for (slot, r) in tail.iter_mut().filter(|r| peer(r)).zip(peers) {
+                        *slot = r;
+                    }
+                }
+            }
+            let discretionary = |r: &Row| independent(r) && priority[r.id] >= 5;
+            let mut flexible: Vec<_> = tail.iter().copied().filter(discretionary).collect();
             flexible.sort_by_cached_key(|r| {
                 let last = served.get(r.id).copied();
                 let group = r.f("project");
                 (
                     active != Some(r.id),
                     intent::windows(&all, *r, d, true).is_empty(),
+                    changes.high > start && r.f("energy") != "high",
+                    displaced(r),
                     last,
                     share.get(group).copied().unwrap_or(0usize),
                     advice.offered.get(r.id).copied(),
-                    changes.high > start && r.f("energy") != "high",
-                    advice.anchor(r.id, d, start).is_none() && i < 7,
                     priority[r.id],
                     advice.order(*r),
                 )
             });
-            let mut slots = flexible.into_iter();
-            for r in tail.iter_mut().filter(|r| {
-                !bounds.contains_key(r.id)
-                    && !prerequisites.contains(r.id)
-                    && r.f("depends_on").is_empty()
-                    && priority[r.id] >= 5
-            }) {
-                *r = slots.next().unwrap();
+            for (slot, r) in tail.iter_mut().filter(|r| discretionary(r)).zip(flexible) {
+                *slot = r;
             }
         }
         // Protect running work and urgent recovery, then fit calendar effort

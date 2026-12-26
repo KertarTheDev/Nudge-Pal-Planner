@@ -445,7 +445,7 @@ pub fn ask(
     };
     let budget = (context_window as usize).saturating_sub(6500) * 3 / 2;
     let budget = budget.saturating_sub(history.len() + input.len());
-    if planning::is_request(input) {
+    if planning::is_request(input) || matches!(input, "/reconsider" | "/rebuild") {
         return Ok((
             planning::reviewed(path, a, input, &mut client, &model, budget)?,
             vec![],

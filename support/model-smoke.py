@@ -3,6 +3,7 @@ import datetime, json, os, pty, re, select, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 stages = []
+strategy_weeks = []
 class Fixture(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -18,6 +19,8 @@ class Fixture(BaseHTTPRequestHandler):
                 data=json.loads(content)
                 assert "30-day outlook" in data["month"]
                 stages.append(data["stage"])
+                if data["stage"]=="strategy":
+                    strategy_weeks.append(data["draft"])
                 choice={"focus":[],"adjust":[]}
                 if data["stage"]=="review":
                     assert data["draft"].count("# ")==7
@@ -110,12 +113,19 @@ with tempfile.TemporaryDirectory() as root, HTTPServer(("127.0.0.1",0),Fixture) 
         capture_output=True,text=True,timeout=20)
     assert result.stdout.count("16:00-16:15")==3, result
     assert stages == ["strategy","review"]*2, stages
+    old=head()
+    assert "Week " in run("/reconsider").stdout
+    assert "16:00-16:15" in strategy_weeks[-1]
+    assert "Week " in run("/rebuild").stdout
+    assert strategy_weeks[-1]==""
+    assert head()==old
     assert not os.path.exists(path+"/schedule")
     old=head()
     server.shutdown()
     server.server_close()
     assert "currently unavailable" in run("Server down").stderr
     assert "Buy suitcase" in run("/list").stdout and old == head()
+    assert "Kept the current plan" in run("/reconsider").stdout
     resumed=run("/preview tomorrow")
     assert "Previously reviewed" in resumed.stdout and "16:00-16:15" in resumed.stdout, resumed
     assert head()==old

@@ -40,7 +40,7 @@ and keep backups. Do not rely on the alpha for safety-critical reminders.
 - Measure SD card writes and latency under multiple accounts and long
   histories. Reuse matching allocations and recent judgment where possible.
   Schedule changes still run a full 30-day feasibility pass. Previous
-  placements and draft alternatives are hints, with no guarantee of an
+  placements are hints, with no guarantee of an
   optimal or starvation-free allocation. Check estimates against tracked
   sessions and repeated deferrals. A passed slot is never completion.
 
@@ -99,3 +99,10 @@ Measure changes across local midnight and explicit model reviews on the Pi.
 Rebuilding elapsed capacity, a changed priority or new model guidance can
 still move flexible work. Previous slots are preferences. Test the allowed
 hours flow with localized input and competing project restrictions.
+
+## Alpha.11 qualification gaps
+
+Verify review and rebuild against LAN inference and long-lived accounts.
+The comparison shows examples of changed slots. It cannot attribute every
+move to a single cause. New model timing advice and shared capacity can
+still move tasks. Check rotation of discretionary work across several weeks.

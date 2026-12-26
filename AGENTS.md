@@ -34,3 +34,6 @@ Keep travel separate from appointment time and count each interval once.
 Offer common decisions through Telegram buttons and show saved constraints.
 Ask one actionable question at a time. Keep pending decisions authoritative
 in the service and bind confirmations to the exact proposal.
+Review the visible week before replacing any work. Preserve feasible peers
+of similar priority across changes in focus. Never grant a discarded draft
+the standing of a visible plan. Keep deliberate rebuild separate from review.

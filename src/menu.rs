@@ -531,11 +531,21 @@ pub fn route(
             home(),
         )),
         ":yesterday" => Some(yesterday(path, &read(path)?)?),
+        ":rebuild" => Some(page(
+            "Reallocate flexible work from scratch? Saved constraints and locks still apply.",
+            &[
+                ("Rebuild schedule", "/rebuild"),
+                ("Keep current plan", ":diagnostics"),
+            ],
+        )),
         ":diagnostics" => {
             let a = read(path)?;
             Some(page(
                 &planning::diagnostics(path, &a)?,
-                &[("Refresh review", "/reconsider")],
+                &[
+                    ("Refresh review", "/reconsider"),
+                    ("Rebuild schedule", ":rebuild"),
+                ],
             ))
         }
         ":options" => Some(page(
@@ -1040,8 +1050,20 @@ pub fn route(
             grid(&[("Confirm", "/confirm"), ("Cancel", "/cancel")]),
         ));
     }
-    if cmd == "/reconsider" && answer.contains("# ") {
-        return review::summary(path, &read(path)?, &cmd, "");
+    if matches!(cmd.as_str(), "/reconsider" | "/rebuild") {
+        let (mut summary, keys) = review::summary(path, &read(path)?, &cmd, "")?;
+        if answer.starts_with("Review unavailable.") {
+            summary = format!(
+                "Review unavailable. Kept the current plan.\n{}",
+                summary.split_once('\n').map_or("", |(_, rest)| rest)
+            );
+        } else if let Some((details, _)) = answer.split_once("\n# ") {
+            summary += "\n\n";
+            summary += details
+                .strip_prefix("Model-reviewed outlook.\n")
+                .unwrap_or(details);
+        }
+        return Ok((summary, keys));
     }
     if (cmd.starts_with("/profile Ask tomorrow ")
         || cmd.starts_with("/profile Reserved ")

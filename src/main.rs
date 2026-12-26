@@ -70,7 +70,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
     let date = || clock(a).map(|now| now.date_naive());
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
-            + "\n/track start, pause, resume or extend followed by ID\n/hour (next hour) /adjust busy|low|high MINUTES, place MINUTES CONTEXT, defer MINUTES ID or clear\n/reconsider (fresh planning review)\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/travel EVENT YYYY-MM-DD HH:MM actual_minutes\n/depart EVENT YYYY-MM-DD HH:MM or clear\n/undo /confirm /cancel /exit"),
+            + "\n/track start, pause, resume or extend followed by ID\n/hour (next hour) /adjust busy|low|high MINUTES, place MINUTES CONTEXT, defer MINUTES ID or clear\n/reconsider (review current plan) /rebuild (reallocate flexible work)\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/travel EVENT YYYY-MM-DD HH:MM actual_minutes\n/depart EVENT YYYY-MM-DD HH:MM or clear\n/undo /confirm /cancel /exit"),
         "/travel" => journey::log(a, arg),
         "/depart" => journey::depart(a, arg),
         "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
@@ -336,13 +336,12 @@ impl Session {
             let next = view(path, &mut a, "/today")?;
             let moved = planning::moved(path, &old, &a);
             (format!("{change}\n{moved}\n{next}"), vec![])
-        } else if input == "/reconsider" {
+        } else if matches!(input, "/reconsider" | "/rebuild") {
             if !authorized()? {
                 return fail("Approval changed");
             }
             drop(repo.take());
-            planning::reconsider(path, &a)?;
-            (planning::serve(path, &mut a, "/today")?, vec![])
+            (planning::serve(path, &mut a, input)?, vec![])
         } else if planning::is_request(input) {
             drop(repo.take());
             (view(path, &mut a, input)?, vec![])

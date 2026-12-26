@@ -639,7 +639,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 through alpha.10 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 through alpha.11 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.
@@ -700,3 +700,14 @@ The planner reuses the day's assessment across hourly recalculations while
 strategic inputs match. Refresh review asks for new judgment and retains
 earlier slots as preferences. New facts and changed advice can move work.
 Journey and model capture descriptions can span several lines.
+
+### Review and rebuild in alpha.11
+
+Choose **Refresh review** in Diagnostics to reassess the existing week.
+The model sees the current week and the scheduler favors keeping feasible
+tasks over similarly ranked alternatives. The result includes up to three
+examples of changed task or routine times. **Rebuild schedule** asks for
+confirmation before starting a fresh allocation without the previous
+forecast's slot preferences. Both actions retain saved locks and constraints.
+If inference fails the current plan stays available. Terminal equivalents
+are /reconsider and /rebuild. Renew local model approval after upgrading.

@@ -98,3 +98,6 @@ if needed. Use available_windows for confirmed limits on whole sessions and
 earliest_start for the first eligible date of a one-time task. A missing
 item in a preview does not prove an edit was saved. Report only confirmed
 tool outcomes. Never guess whether the service has a pending decision.
+Keep similarly important activities in place during routine reviews. For an
+explicit request to start the flexible schedule over, direct the user to
+Diagnostics and Rebuild schedule. Never claim to have rebuilt it via chat.
