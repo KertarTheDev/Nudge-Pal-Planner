@@ -12,10 +12,17 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-This guide covers **1.0.0-alpha.7**. Older ZIP releases use Kilo.
+This guide covers **1.0.0-alpha.8**. Older ZIP releases use Kilo.
 When upgrading an existing Linux installation, repeat /approve-model for each
 workspace after selecting your model and background settings. See the
 [upgrade guide](package/README.md#upgrade-from-alpha1).
+
+## Reviewing a plan in Telegram
+
+**Settings > Diagnostics > Refresh review** returns a short summary. Use
+**Today** for time blocks, **Questions** for one decision at a time and
+**Conflicts** for grouped scheduling issues. **Planning > Questions** also
+works without inference. See the [question guide](package/README.md#planning-questions).
 
 ## Planning with other people
 

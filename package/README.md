@@ -193,6 +193,31 @@ and saved schedule slots are decisions recorded in data/activity-log.md in
 the private Git workspace. Review reports postponements, saved slots and
 time since recorded progress. Untracked work can still be marked done.
 
+## Planning questions
+
+Under Settings > Diagnostics, Refresh review asks the approved model to
+reconsider the allocation. Look for the reviewed or local status, today's
+block and overdue counts, pending questions and grouped 30-day issues.
+Select Today for time blocks or open This week and choose a day. Routine
+postponements and parser diagnostics stay out of the Telegram plan.
+
+Open Questions under Planning or Review. The planner rebuilds the queue
+from the current records and forecast. Answer one prompt or choose Tomorrow
+to defer it until the next local day. Each saved answer is a Git decision.
+Review a proposed calendar pattern before accepting it. For a pending
+weekly assignment choose how many days ahead you expect to know the time.
+The specific time prompt waits for that interval.
+
+Set hours adds blocked times to the profile, e.g. weekdays 08:00-08:30.
+No extra time preserves existing explicit hours and original notes.
+The additional rule is stored as Reserved followed by the profile field
+name. For an unclear task preference, choose a daypart to replace the
+preference or Any time for an unrestricted soft preference. Use Undo to
+reverse the last saved choice. Automatic model advice can temporarily
+resolve preferences or reduce the profile questions shown. Local fallback
+may show additional questions until the next review. Conflicts are separate
+and can be browsed individually.
+
 ## Daily queues and reminders
 
 Open Planning > Daily queues. Choose a filter and browse days. Capacity is
@@ -543,7 +568,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 through alpha.7 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 through alpha.8 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.

@@ -216,7 +216,9 @@ pub fn alerts(path: &Path, a: &Files, now: chrono::NaiveDateTime) -> Result<Vec<
                 continue;
             }
         } else if id.starts_with("C-") {
-            if calendar::due_question(r, d) {
+            if calendar::due_question(r, d)
+                && field(p, &format!("Ask tomorrow {id}")) != d.to_string()
+            {
                 label = "Set time";
                 action = Some(format!(":dates {id}"));
                 "Has the organizer confirmed the time?".into()
@@ -303,7 +305,11 @@ pub fn alerts(path: &Path, a: &Files, now: chrono::NaiveDateTime) -> Result<Vec<
     {
         list.push(Alert {
             key: "conflict".into(),
-            text: format!("⚠️ Schedule needs attention\n{warning}"),
+            text: if warning.contains("Fixed conflict") {
+                "⚠️ Appointments overlap. Check conflicts.".into()
+            } else {
+                format!("⚠️ Schedule needs attention\n{warning}")
+            },
             buttons: vec![vec![("Check conflicts".into(), ":conflicts".into())]],
         })
     }

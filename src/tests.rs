@@ -1407,3 +1407,109 @@ fn short_queue_checks_present_availability_and_move_preserves_deadline() {
     assert_eq!(r.f("work_date"), today.succ_opt().unwrap().to_string());
     assert_eq!(r.f("due"), today.to_string());
 }
+
+#[test]
+fn refresh_questions_and_schedule_are_separate_and_restartable() {
+    let (tmp, mut a) = live_sample();
+    go(&mut a, "/profile Meals=varies, daily 12:00-12:30");
+    go(
+        &mut a,
+        "/add C Museum class | allocation=pending weekends 75",
+    );
+    go(
+        &mut a,
+        "/add T Write notes | preferred_windows=after tea | estimate_min=10 | priority=P0",
+    );
+    let p = tmp.path();
+    let repo = Repo::open(p).unwrap();
+    repo.save(&repo.read().unwrap(), &a, "Fixture").unwrap();
+    drop(repo);
+    let tap = |input: &str, n| {
+        menu::route(
+            &mut Session::default(),
+            p,
+            input,
+            &format!("[tg:1:{n}]"),
+            || Ok(true),
+        )
+        .unwrap()
+    };
+    let (body, buttons) = tap("/reconsider", 1);
+    assert!(body.contains("Questions · 3"), "{body}");
+    assert!(!body.contains("Write notes") && !body.contains("planning risk"));
+    assert!(buttons.iter().flatten().any(|(_, v)| v == ":questions"));
+    let (day, _) = tap("/today", 2);
+    let text = menu::friendly(&day);
+    assert!(
+        text.contains("📅") && text.contains("🔴 Write notes"),
+        "{text}"
+    );
+    for s in [
+        "Check preferred",
+        "What exact",
+        "Deferred",
+        "How many days",
+        "planning risk",
+        "T-20",
+    ] {
+        assert!(!text.contains(s), "{text}")
+    }
+    let (first, buttons) = tap(":questions", 3);
+    assert!(first.contains("Museum class") && !first.contains("Meals"));
+    let button = |keys: menu::Keys, label: &str| {
+        keys.into_iter()
+            .flatten()
+            .find(|(name, _)| name == label)
+            .unwrap()
+            .1
+    };
+    let old = button(buttons, "Tomorrow");
+    let (second, buttons) = tap(&old, 4);
+    assert!(second.contains("Meals"), "{second}");
+    assert!(tap(&old, 5).0.contains("Plan changed"));
+    let (third, buttons) = tap(&button(buttons, "No extra time"), 6);
+    assert!(third.contains("Write notes"), "{third}");
+    let (done, _) = tap(&button(buttons, "Afternoon"), 7);
+    assert!(done.contains("No questions"), "{done}");
+    assert!(tap(":questions", 8).0.contains("No questions"));
+    let data = Repo::open(p).unwrap().read().unwrap();
+    let profile = &data["data/profile.md"];
+    assert!(profile.contains("varies"));
+    assert!(
+        constraints::Constraints::read(profile)
+            .on(clock(&a).unwrap().date_naive())
+            .any(|w| w == (720, 750))
+    );
+    assert_eq!(
+        rows(&data)
+            .iter()
+            .find(|r| r.title == "Write notes")
+            .unwrap()
+            .f("preferred_windows"),
+        "afternoon"
+    );
+}
+
+#[test]
+fn telegram_question_reservations_keep_source_notes() {
+    let (tmp, mut a) = live_sample();
+    go(&mut a, "/profile Recovery=needs downtime");
+    let p = tmp.path();
+    let repo = Repo::open(p).unwrap();
+    repo.save(&repo.read().unwrap(), &a, "Fixture").unwrap();
+    drop(repo);
+    let mut s = Session::default();
+    let mut tap = |input: &str| menu::route(&mut s, p, input, "", || Ok(true)).unwrap();
+    let (_, buttons) = tap(":questions");
+    tap(&buttons[0][0].1);
+    let (done, _) = tap("daily 14:00-14:30");
+    assert!(done.contains("No questions"), "{done}");
+    let data = Repo::open(p).unwrap().read().unwrap();
+    let p = &data["data/profile.md"];
+    assert!(p.contains("needs downtime"));
+    assert!(
+        constraints::Constraints::read(p)
+            .on(clock(&a).unwrap().date_naive())
+            .any(|w| w == (840, 870))
+    );
+}

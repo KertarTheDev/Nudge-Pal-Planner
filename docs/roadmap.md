@@ -67,3 +67,11 @@ long network outage. Never start a competing poller on a production token.
 Daily queues are ranked alternatives, capped at ten displayed matches.
 Placement remains greedy. Confirm balance over several weeks. Label matching
 requires explicit shared names. Monthly triggers require user confirmation.
+
+## Alpha.8 qualification gaps
+
+Verify icon display, date navigation, question flow after midnight and live
+refresh latency on the deployment bot with LAN inference. Model filtering
+can miss relevant questions or retain redundant ones. Check the local
+Constraints report when reviewing assumptions. Repeated identical conflicts
+are grouped by message. Different shortfalls may still appear separately.

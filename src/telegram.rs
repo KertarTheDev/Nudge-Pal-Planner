@@ -173,7 +173,7 @@ impl Bot {
                     cmd
                 };
                 let token:String=self.db.query_row("INSERT INTO buttons VALUES(lower(hex(randomblob(16))),?,?,?,unixepoch()+600) RETURNING token",params![id,rev,cmd],|r|r.get(0))?;
-                items.push(json!({"text":menu::friendly(&name),"callback_data":token}));
+                items.push(json!({"text":menu::button(&name),"callback_data":token}));
             }
             buttons.push(items)
         }
@@ -675,7 +675,7 @@ impl Bot {
                 {
                     let mut snapshot = a.clone();
                     let message = if cmd == "/today" {
-                        planning::today(&path, &a)?
+                        menu::schedule_page(&a, &planning::today(&path, &a)?).0
                     } else {
                         command(&mut snapshot, cmd)?
                     };
@@ -1095,6 +1095,8 @@ fn private_navigation() {
         panic!("Missing {label} on {body}");
     };
     let mut page = send(1, 1, "/start");
+    assert!(page.1.to_string().contains("📅 Today"));
+    assert!(page.1.to_string().contains("⚙️ Settings"));
     for (n, label) in [
         "Capture",
         "Task",

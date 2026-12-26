@@ -227,3 +227,12 @@ used only the relevant opportunity fields. Proposals were deliberately
 discarded before confirmation. The schedule retained the overdue one-time
 task, weekday workload and linked participant restrictions. This does not
 qualify unattended Telegram delivery or a particular LAN server.
+
+## Alpha.8
+
+A fictional Qwen4 35B review via OpenRouter with a 100k context budget
+returned a temporary time window for a vague task preference and selected
+two profile fields for clarification. It retained a work-hours question
+despite an existing flexible duty. This illustrates why the user can decline
+additional blocks. Separate offline Telegram tests cover the rendered
+summary and buttons. The production bot was not polled.

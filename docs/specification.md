@@ -134,3 +134,12 @@ Keep per-day evidence for restartable morning review. Record answers in Git.
 Offer opt-in local reminders and review, respecting quiet hours and notice
 lead times. Hide identifiers in Telegram results and keep actions bound to
 the account, revision and applicable item.
+
+## Telegram reviews
+
+Keep terminal evidence local. Present a compact refresh result, navigable
+days and grouped conflicts. Derive individual clarification prompts from
+current records, eligible dates and validated planning advice. Model advice
+can prioritize questions but cannot create a reservation. Save additional
+profile blocks separately from source prose. Scope answers to the current
+workspace revision. Explicit postponements last until the next local date.

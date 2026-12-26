@@ -1343,7 +1343,7 @@ pub(crate) fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Wi
     required
 }
 
-fn preference(text: &str, sleep: usize) -> Option<Window> {
+pub(crate) fn preference(text: &str, sleep: usize) -> Option<Window> {
     match text.trim().to_ascii_lowercase().as_str() {
         "morning" => Some((0, 720)),
         "afternoon" => Some((720, 1020)),

@@ -58,3 +58,8 @@ For alpha.7 verify short-window alternatives, workload expiry, missed one-time
 tasks, monthly triggers, people, date prompts, review answers and undo. Check
 both reminder switches default off. Reapprove the model per workspace. Keep
 live Pi and disposable bot qualification separate from simulated transport.
+
+For alpha.8 verify the refresh summary, question persistence, stale buttons,
+original profile preservation, repeated conflicts and navigation labels.
+Repeat model approval because the review prompt has changed. No service file
+or workspace migration is required when upgrading from alpha.7.

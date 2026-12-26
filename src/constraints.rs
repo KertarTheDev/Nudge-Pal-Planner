@@ -79,7 +79,16 @@ impl Constraints {
             "Work or study hours",
             "Busy",
         ] {
-            let value = field(profile, key);
+            // Keep original prose intact. Only explicit user answers reserve time.
+            let answer = format!("Reserved {key}");
+            let reserved = field(profile, &answer);
+            let original = field(profile, key);
+            let value = if reserved.is_empty() {
+                original.to_string()
+            } else {
+                format!("{original},{reserved}")
+            };
+
             for part in value
                 .split([',', ';'])
                 .map(str::trim)
@@ -87,7 +96,7 @@ impl Constraints {
             {
                 if let Some((days, window)) = availability_window(part) {
                     rules.blocks.push((day_mask(days).unwrap(), window));
-                } else if !rules.questions.contains(&key) {
+                } else if reserved.is_empty() && !rules.questions.contains(&key) {
                     rules.questions.push(key);
                 }
             }
@@ -148,6 +157,9 @@ impl Constraints {
             .iter()
             .filter(move |(mask, _)| mask & (1 << d.weekday().num_days_from_monday()) != 0)
             .map(|(_, w)| *w)
+    }
+    pub fn unresolved(&self) -> &[&'static str] {
+        &self.questions
     }
     pub fn questions(&self) -> impl Iterator<Item = String> + '_ {
         self.questions

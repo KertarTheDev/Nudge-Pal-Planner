@@ -94,7 +94,7 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
             if k.eq_ignore_ascii_case("Adjustment") {
                 return rolling::adjust(a, v);
             }
-            if k.eq_ignore_ascii_case("busy")
+            if (k.eq_ignore_ascii_case("busy") || (k.starts_with("Reserved ") && v != "none"))
                 && !v.trim().is_empty()
                 && !v
                     .split(',')
