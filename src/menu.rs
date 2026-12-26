@@ -1532,15 +1532,87 @@ pub fn button(name: &str) -> String {
         "Tomorrow" => "🌅",
         "Questions" => "💬",
         "Conflicts" => "⚠️",
-        "Refresh review" | "Reconsider plan" => "🔄",
+        "Refresh review" | "Reconsider plan" | "Reconsider" => "🔄",
         "Diagnostics" => "🩺",
         "This week" => "📆",
         "Daily queues" => "📋",
+        "All" => "📋",
+        "Morning" => "🌅",
+        "Afternoon" => "☀️",
+        "Evening" => "🌙",
+        "Any time" => "🕒",
+        "Other" => "✏️",
+        "Same day" | "1 day" | "2 days" | "3 days" | "7 days" => "📅",
         "Confirm" => "✅",
         "Cancel" => "✖️",
         "Undo" => "↩️",
         "Yesterday" => "⏪",
         "Next hour" => "🕐",
+        "Rebuild schedule" => "🔀",
+        "Keep current plan" => "📌",
+        "Next week" | "Next 7 days" | "Weekly review" => "📆",
+        "30 days" | "Month" | "Monthly window" => "🗓️",
+        "Schedule" | "Calendar" | "Event" | "Set one date" | "Other date" => "📅",
+        "New commitment" => "➕",
+        "Deadlines" | "Set deadline" | "Hard cutoff" => "⏰",
+        "Overdue" => "🔴",
+        "Due soon" => "🟠",
+        "Important" | "Priority" | "Change priority" => "⭐",
+        "Active" | "Available" => "🟢",
+        "Done" | "Complete" | "Condition met" => "✅",
+        "Start" | "Resume" => "▶️",
+        "Pause" | "Paused" | "Paused items" => "⏸️",
+        "+15 min" | "Remaining time" | "5 minutes" | "30 minutes" => "⏱️",
+        "Waiting" | "Mark waiting" | "Wait for event" | "Awaiting time" => "⏳",
+        "Postpone" | "Later" | "Until..." => "💤",
+        "Drop" => "🗑️",
+        "Unblock" | "Allow recovery" => "🔓",
+        "Move task" => "📅",
+        "Alternatives" | "Other choices" | "Something else" => "🔀",
+        "Low energy" => "🪫",
+        "High energy" => "⚡",
+        "Interrupted" => "⏸️",
+        "Running late" | "Limited time" => "⌛",
+        "Changed place" => "📍",
+        "Free earlier" => "🕊️",
+        "Task" | "Tasks" | "Make task" => "☑️",
+        "Project" | "Projects" => "📁",
+        "Goal" | "Goals" => "🎯",
+        "Routine" | "Routines" => "🔁",
+        "Someday" => "🌱",
+        "Personal" | "Personal interest" => "💛",
+        "Inbox" => "📥",
+        "Search" => "🔍",
+        "Quick note" => "📝",
+        "Preference" | "Preferences" => "🎛️",
+        "Help" => "❓",
+        "Ask model" | "Describe to model" => "🤖",
+        "Constraints" => "🚧",
+        "Timezone" => "🌐",
+        "Review hour" | "Set hours" | "Set time" => "🕒",
+        "Reminder" | "Remind me" | "Smart reminders on" | "Block alerts on" => "🔔",
+        "Review off" | "Smart reminders off" | "Block alerts off" => "🔕",
+        "Morning review on" => "🌅",
+        "Review yesterday" => "⏪",
+        "Participants" => "👥",
+        "Unavailable" => "⛔",
+        "Visiting" => "👋",
+        "Birthday" => "🎂",
+        "Coordination" => "🤝",
+        "Flexible work" | "Weekdays" | "Guide me · work" => "💼",
+        "Guide me · appointment" | "Open event" | "Any day" => "📅",
+        "When will I know?" | "Choose notice" => "⏰",
+        "Weekends" => "🌤️",
+        "Custom days" | "Custom" => "✏️",
+        "Ready to leave" => "🚗",
+        "Log actual drive" => "🛣️",
+        "Compatible activities" => "🧩",
+        "Hands-free audio" => "🎧",
+        "Free to pause and read" => "📖",
+        "No extra time" | "None" => "➖",
+        "Skip question" => "⏭️",
+        "Back to tasks" | "Previous" | "Previous day" => "⬅️",
+        "Next" | "Next day" | "More" => "➡️",
         _ => "",
     };
     format!("{icon} {}", friendly(name)).trim().to_owned()
@@ -1640,4 +1712,38 @@ fn guided_hours_override_late_routine_hint() {
     let slots = plan.slots();
     assert!(slots[&id].iter().any(|(d, _, _)| *d == day));
     assert!(slots[&id].iter().all(|(_, s, e)| *s >= 540 && *e <= 1260));
+}
+
+#[test]
+fn common_menu_actions_have_one_icon_and_accessible_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path();
+    Repo::open(path).unwrap();
+    for cmd in [
+        "/menu",
+        ":tasks",
+        ":adjust",
+        ":plan",
+        ":review",
+        ":settings",
+        ":capture",
+        ":options",
+        ":reminders",
+        ":people",
+        ":diagnostics",
+        ":rebuild",
+    ] {
+        let (_, keys) = route(&mut Session::default(), path, cmd, "", || Ok(true)).unwrap();
+        assert!(!keys.is_empty());
+        for (label, _) in keys.into_iter().flatten() {
+            let display = button(&label);
+            assert!(
+                !display.starts_with(|c: char| c.is_ascii()),
+                "{cmd} - {label}"
+            );
+            assert!(display.ends_with(&label));
+            assert_eq!(button(&display), display);
+        }
+    }
+    assert_eq!(button("Exhibition catalogue"), "Exhibition catalogue");
 }

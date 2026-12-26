@@ -639,7 +639,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 through alpha.11 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 through alpha.12 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.
@@ -711,3 +711,6 @@ confirmation before starting a fresh allocation without the previous
 forecast's slot preferences. Both actions retain saved locks and constraints.
 If inference fails the current plan stays available. Terminal equivalents
 are /reconsider and /rebuild. Renew local model approval after upgrading.
+
+Alpha.12 includes the review changes above and adds icons alongside text
+on common Telegram buttons. Icons do not change the actions.

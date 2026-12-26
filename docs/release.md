@@ -77,3 +77,4 @@ policy for each workspace. No workspace conversion or unit changes are needed.
 For alpha.11 exercise changes in peer ranking, deadline pressure, manual
 review and deliberate rebuild. Verify offline fallback retains the reviewed
 week. Renew approval for the revised model policy in each workspace.
+Alpha.12 includes the alpha.11 changes. Verify button text and icon coverage and repeat model approval when upgrading from alpha.10.

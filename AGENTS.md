@@ -37,3 +37,4 @@ in the service and bind confirmations to the exact proposal.
 Review the visible week before replacing any work. Preserve feasible peers
 of similar priority across changes in focus. Never grant a discarded draft
 the standing of a visible plan. Keep deliberate rebuild separate from review.
+Pair icons with readable text on common Telegram controls. Keep callback values independent of presentation.

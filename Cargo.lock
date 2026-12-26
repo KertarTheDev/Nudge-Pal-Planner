@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "nudgepal"
-version = "1.0.0-alpha.11"
+version = "1.0.0-alpha.12"
 dependencies = [
  "chrono",
  "chrono-tz",

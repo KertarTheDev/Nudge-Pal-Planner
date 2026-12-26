@@ -106,3 +106,4 @@ Verify review and rebuild against LAN inference and long-lived accounts.
 The comparison shows examples of changed slots. It cannot attribute every
 move to a single cause. New model timing advice and shared capacity can
 still move tasks. Check rotation of discretionary work across several weeks.
+Check icon support and truncation of long labels on mobile and web Telegram clients in alpha.12.

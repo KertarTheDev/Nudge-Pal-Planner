@@ -181,3 +181,4 @@ current week. /rebuild starts without derived placement preferences.
 Retain saved constraints, history and locks. Keep the prior plan during
 inference and on failure. Compare the resulting week with the prior week
 and show up to three task or routine changes in the manual review result.
+Use an icon alongside the readable text on common Telegram buttons. Keep opaque actions independent of the displayed label.
