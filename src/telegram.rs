@@ -6,6 +6,18 @@ use std::{
     thread,
     time::Duration,
 };
+fn pulse(
+    cancelled: std::sync::mpsc::Receiver<()>,
+    interval: Duration,
+    mut send: impl FnMut() -> bool,
+) {
+    use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
+    while cancelled.try_recv() == Err(TryRecvError::Empty) && send() {
+        if cancelled.recv_timeout(interval) != Err(RecvTimeoutError::Timeout) {
+            break;
+        }
+    }
+}
 type Sessions = Arc<Mutex<HashMap<i64, (i64, Session)>>>;
 pub fn final_answer(a: &Files, input: &str, reply: &str) -> String {
     let q = input.to_lowercase();
@@ -358,17 +370,24 @@ impl Bot {
                     } else {
                         let receipt = format!("[tg:{id}:{update}]");
                         let authorized = || Ok(self.account(id)?.is_some_and(|(_, v)| v == rev));
+                        let (_finished, cancelled) = std::sync::mpsc::channel::<()>();
                         if !self.token.is_empty()
                             && (cmd == "/reconsider"
                                 || cmd == "/constraints review"
-                                || !cmd.starts_with([':', '/']))
+                                || !cmd.starts_with([':', '/'])
+                                || planning::is_request(cmd))
                             && let Ok(sender) = self.worker()
                         {
                             thread::spawn(move || {
-                                let _ = sender.call(
-                                    "sendChatAction",
-                                    json!({"chat_id":id,"action":"typing"}),
-                                );
+                                pulse(cancelled, Duration::from_secs(4), || {
+                                    matches!(sender.account(id),Ok(Some((_,current))) if current==rev)
+                                        && sender
+                                            .call(
+                                                "sendChatAction",
+                                                json!({"chat_id":id,"action":"typing"}),
+                                            )
+                                            .is_ok()
+                                })
                             });
                         }
                         match menu::route(&mut session,&path,cmd,&receipt,authorized){
@@ -382,6 +401,10 @@ impl Bot {
                                 "Clear the previous weekly assignment first"=>"This week already has an assignment. Clear that date first from My tasks > Calendar > Set one date using YYYY-MM-DD clear.".into(),
                                 "Invalid occurrence override"|"Select a flexible work date"|"Use an untimed calendar item and a valid allocation"=>"Check the date and duration in My tasks > Calendar. No change saved.".into(),
                                 "Stale action"|"Expired review"=>"This plan changed. Please open the latest item.".into(),
+                                "Invalid journey"|"Journey needs a timed appointment"=>"Open a timed appointment and check the departure window and drive estimates.".into(),
+                                "Invalid companion"=>"Use a minimum of 1 to 720 minutes for this idea.".into(),
+                                "Check travel date and departure"|"Invalid departure"|"Invalid duration"=>"Check the event date, departure time and actual driving minutes.".into(),
+                                "Already recorded"=>"This drive has already been recorded.".into(),
                                 "Dependency cycle"=>"Planning stopped. Check tasks for circular dependencies.".into(),
                                 "Calendar time ambiguous or missing at clock change"=>"Check event hours at the clock change.".into(),
                                 _ if planning::is_request(cmd)=>"Unable to build this view. Check Calendar and try again, or use the local terminal for details.".into(),
@@ -686,6 +709,9 @@ impl Bot {
                 && let Ok(schedule) = planning::today(&path, &a)
             {
                 for line in schedule.lines() {
+                    if rolling::block(line).is_some_and(|(_, _, key)| journey::segment(key)) {
+                        continue;
+                    }
                     let line = line.trim_start_matches("[locked] ");
                     let Some(at) = line.get(..5) else { continue };
                     if line.as_bytes().get(5) != Some(&b'-') {
@@ -1230,4 +1256,19 @@ fn smart_delivery_is_opt_in_deduplicated_and_cancelled_on_completion() {
         .unwrap();
     bot.flush().unwrap();
     assert_eq!(count(), 0);
+}
+
+#[test]
+fn indicator_repeats_and_stops_with_the_request() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut token = Some(tx);
+    let mut n = 0;
+    pulse(rx, Duration::from_millis(1), || {
+        n += 1;
+        if n == 3 {
+            drop(token.take())
+        }
+        n < 5
+    });
+    assert_eq!(n, 3);
 }

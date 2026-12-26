@@ -116,6 +116,10 @@ impl Journal for VolatileJournal<'_> {
     }
 }
 pub const FIELDS: &[&str] = &[
+    "deadline_policy",
+    "allows",
+    "journey",
+    "alongside",
     "effect",
     "kind",
     "trigger",
@@ -187,7 +191,7 @@ const TOOLS: [(&str, &str); 5] = [
     ),
     (
         "edit",
-        "Set one field on an existing ID, or id=profile for a profile key. available_windows uses comma-separated ranges e.g. weekdays 17:00-21:00, weekends 00:00-24:00. Use remind for YYYY-MM-DD HH:MM. Use check for checklist progress. For untimed calendar items use allocation or occurrence as in policy. Use released=YYYY-MM-DD when a trigger is confirmed, kind=optional for interests and notice_days for an organizer. Use tracking with start, pause, resume or extend for explicit timers.",
+        "Set one field on an existing ID, or id=profile for a profile key. available_windows uses comma-separated ranges e.g. weekdays 17:00-21:00, weekends 00:00-24:00. Use remind for YYYY-MM-DD HH:MM. Use check for checklist progress. For untimed calendar items use allocation or occurrence as in policy. Use released=YYYY-MM-DD when a trigger is confirmed, kind=optional for interests and notice_days for an organizer. For a timed C event use journey for the whole approach as specified in policy. For an S idea use alongside for passive audio or interruptible waiting. Use tracking with start, pause, resume or extend for explicit timers.",
     ),
     (
         "done",

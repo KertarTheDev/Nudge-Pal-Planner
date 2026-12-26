@@ -63,3 +63,9 @@ For alpha.8 verify the refresh summary, question persistence, stale buttons,
 original profile preservation, repeated conflicts and navigation labels.
 Repeat model approval because the review prompt has changed. No service file
 or workspace migration is required when upgrading from alpha.7.
+
+For alpha.9 test early and late departures, hard cutoffs, missed connections,
+optional stops, protected appointments, paired ideas and undo of a travel
+observation. Check Telegram question continuation, typing cancellation and
+the amended model policy. Reapprove each workspace under the service
+environment. The service unit and existing workspace layout remain compatible.

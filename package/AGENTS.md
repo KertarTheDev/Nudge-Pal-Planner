@@ -67,3 +67,26 @@ for a monthly window and trigger for a condition. Wait for confirmation of
 the condition. Use T for one-time deliverables, with kind optional for
 interests. Preserve recovery time and consider energy, travel and rare
 opportunities before suggesting alternatives. Ask before making assumptions.
+
+Use edit on the existing timed C appointment with field journey, a single
+string. Keep its fixed meeting start and end. Only use travel outside those
+hours. Never duplicate commute minutes already included in the appointment.
+Ask for missing times and realistic estimates first. Separate clauses with
+semicolons in this order. Example:
+soft 10; step 15 06:30-07:40 Pack; wait 5 07:00-07:45 Check in; drive 07:05-07:45 07:05 20/25/35,07:30 30/40/55; stop 15 Coffee
+Start with hard or soft and preferred minutes early. Optional step or wait
+clauses specify duration, allowable window for the entire step, and title.
+They are contiguous and end at departure. A wait is interruptible free time.
+The drive clause gives the inclusive departure window and comma-separated
+bands, each with a starting time and fast/typical/slow driving minutes.
+First band starts at the earliest possible departure. For a single estimate
+repeat it three times. Optional stop gives minutes and title near destination.
+Use S and edit field alongside with "audio 10" or "waiting 5" for passive
+hands-free audio chosen before driving or a safe interruptible waiting idea
+with minimum useful minutes. Never suggest device interaction while driving.
+
+For explicit hard cutoffs on one-time tasks set deadline_policy hard with a
+due date. Default soft allows overdue recovery. For ordinary work the user
+explicitly says can accompany passive audio or interruptible waiting ideas,
+set allows to audio, waiting or none. Do not infer spare attention. Use edit
+to stage complete journey requests for confirmation. Preserve stated windows.

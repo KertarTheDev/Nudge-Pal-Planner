@@ -81,6 +81,18 @@ pub fn outstanding(path: &Path, a: &Files) -> Result<Vec<(NaiveDate, String)>> {
         else {
             continue;
         };
+        if key.ends_with("-drive") && !r.f("journey").is_empty() {
+            if !answered(a, day, key)
+                && !a.get("data/travel.md").is_some_and(|v| {
+                    v.lines()
+                        .any(|l| l.starts_with(&format!("- {} {day} ", r.id)))
+                })
+                && !todo.iter().any(|(d, k)| *d == day && k == key)
+            {
+                todo.push((day, key.to_string()));
+            }
+            continue;
+        }
         if r.f("kind") == "optional"
             || r.id.starts_with("C-") && !r.f("allocation").starts_with("flex ")
             || a.get("data/completed.md")
@@ -113,12 +125,26 @@ pub fn answer(a: &mut Files, arg: &str) -> Result<String> {
         .ok_or("Item changed")?;
     if d != today - Duration::days(1)
         || answered(a, d, key)
-        || !matches!(response, "done" | "partial" | "missed" | "skip" | "carry")
+        || !matches!(
+            response,
+            "done" | "partial" | "missed" | "skip" | "carry" | "travel"
+        )
     {
         return fail("Expired review");
     }
     let title = r.title.to_string();
+    if key.ends_with("-drive") && response != "skip" {
+        if response != "travel" {
+            return fail("Expected travel time");
+        }
+        let at = words.next().ok_or("Missing departure")?;
+        let n = words.next().ok_or("Missing duration")?;
+        let message = journey::log(a, &format!("{id} {d} {at} {n}"))?;
+        record(a, d, key, response);
+        return Ok(message);
+    }
     match response {
+        "travel" => return fail("Expected a drive"),
         "done" if !id.starts_with("C-") => {
             activity::finish(a, key, d)?;
         }

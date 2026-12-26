@@ -12,6 +12,7 @@ mod calendar;
 mod constraints;
 mod domain;
 mod intent;
+mod journey;
 mod menu;
 mod planning;
 mod rolling;
@@ -69,7 +70,9 @@ fn command(a: &mut Files, input: &str) -> Result<String> {
     let date = || clock(a).map(|now| now.date_naive());
     match cmd {
         "/help" => Ok(COMMANDS.map(|(n, h)| format!("/{n} {h}")).join("\n")
-            + "\n/track start, pause, resume or extend followed by ID\n/hour (next hour) /adjust busy|low|high MINUTES, place MINUTES CONTEXT, defer MINUTES ID or clear\n/reconsider (fresh planning review)\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/undo /confirm /cancel /exit"),
+            + "\n/track start, pause, resume or extend followed by ID\n/hour (next hour) /adjust busy|low|high MINUTES, place MINUTES CONTEXT, defer MINUTES ID or clear\n/reconsider (fresh planning review)\n/horizon (rolling week) /outlook (30 days)\n/constraints (offline profile blocks) /constraints review (model-assisted)\n/lock or /unlock YYYY-MM-DD HH:MM\n/travel EVENT YYYY-MM-DD HH:MM actual_minutes\n/depart EVENT YYYY-MM-DD HH:MM or clear\n/undo /confirm /cancel /exit"),
+        "/travel" => journey::log(a, arg),
+        "/depart" => journey::depart(a, arg),
         "/lock" | "/unlock" => schedule::lock(a, arg, cmd == "/lock"),
         "/add" => add(a, arg, date()?),
         "/inbox" => add(a, &format!("I {arg}"), date()?),

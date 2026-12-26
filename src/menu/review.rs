@@ -101,11 +101,28 @@ fn questions(a: &Files, advice: &planning::Advice, live: &rolling::Timeline) -> 
         {
             continue;
         }
+        let times = field(p, key)
+            .split_whitespace()
+            .map(|v| v.trim_matches(|c: char| !c.is_ascii_digit()))
+            .filter(|v| schedule::minute(v).is_some())
+            .take(4)
+            .collect::<Vec<_>>();
+        let mut prompt = format!("🕒 {key}");
+        if !times.is_empty() {
+            prompt += &format!(" · {}", times.join(", "));
+        }
+        prompt += match key {
+            "Commute or travel constraints" => {
+                "\n\nAre there regular trips outside your existing activities? Choose No extra time if travel is already included. For variable travel, open a calendar item and choose Plan journey."
+            }
+            "Work or study hours" => {
+                "\n\nDo you need fixed hours outside your existing shifts? Choose No extra time for work already scheduled."
+            }
+            _ => "\n\nReserve additional time for this? Existing explicit blocks stay in place.",
+        };
         add(
             key,
-            format!(
-                "🕒 {key}\n\nReserve additional time for this? Existing explicit blocks stay in place."
-            ),
+            prompt,
             vec![
                 ("Set hours", format!(":ask reserved {key}")),
                 ("No extra time", format!("/profile Reserved {key}=none")),
@@ -113,10 +130,7 @@ fn questions(a: &Files, advice: &planning::Advice, live: &rolling::Timeline) -> 
         );
     }
     let mut relevant = std::collections::HashSet::new();
-    for line in live.days.iter().flat_map(|s| s.lines()) {
-        if let Some(id) = line.strip_prefix("Check preferred time for ") {
-            relevant.insert(id);
-        }
+    for line in live.days.iter().take(7).flat_map(|s| s.lines()) {
         if let Some((_, _, k)) = rolling::block(line) {
             relevant.insert(activity::base(k));
         }
@@ -132,6 +146,7 @@ fn questions(a: &Files, advice: &planning::Advice, live: &rolling::Timeline) -> 
     {
         let raw = r.f("preferred_windows");
         if raw.is_empty()
+            || raw.to_ascii_lowercase().starts_with("any free window >=")
             || raw
                 .split(',')
                 .any(|v| schedule::preference(v, 1260).is_some())

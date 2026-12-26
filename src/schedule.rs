@@ -1,7 +1,7 @@
 use super::*;
 use chrono::{Datelike, Duration, Timelike};
 use planning::Advice;
-fn minute(s: &str) -> Option<usize> {
+pub(crate) fn minute(s: &str) -> Option<usize> {
     let (h, m) = s.split_once(':')?;
     let (h, m) = (h.parse::<usize>().ok()?, m.parse::<usize>().ok()?);
     (h < 24 && m < 60).then(|| h * 60 + m)
@@ -101,6 +101,14 @@ fn free_now(a: &Files, all: &[Row], mut mins: usize) -> Result<usize> {
             constrain(range)
         }
     }
+    if all.iter().any(|r| r.active() && !r.f("journey").is_empty()) {
+        let plan = compute(&mut a.clone(), "today", false, &Advice::default(), true)?;
+        for (s, e, key) in plan[0].text.lines().filter_map(rolling::block) {
+            if journey::segment(key) {
+                constrain((s, e))
+            }
+        }
+    }
     for range in constraints::Constraints::read(profile).on(today) {
         constrain(range)
     }
@@ -136,6 +144,7 @@ pub fn ready_now(a: &Files, all: &[Row], limit: usize) -> Result<impl Fn(Row) ->
     Ok(move |r: Row| {
         let n = estimate(r, &learned);
         (n <= free
+            && start + n <= cutoff(r, day)
             && n > 0
             && changes.earliest(r) <= start
             && availability(all, r, day).iter().all(|w| fits(w, start, n)))
@@ -164,6 +173,7 @@ pub fn recommend_with(a: &Files, arg: &str, advice: &Advice) -> Result<String> {
                 && intent::ready(*r, today)
                 && matches!(r.id.split('-').next(), Some("T" | "A"))
                 && estimate(*r, &learned) <= mins
+                && start + estimate(*r, &learned) <= cutoff(*r, today)
                 && !r
                     .f("work_date")
                     .parse::<NaiveDate>()
@@ -206,6 +216,21 @@ pub fn recommend_with(a: &Files, arg: &str, advice: &Advice) -> Result<String> {
 }
 fn due(r: Row) -> Option<NaiveDate> {
     r.f("due").split_whitespace().next()?.parse().ok()
+}
+fn cutoff(r: Row, d: NaiveDate) -> usize {
+    if r.f("deadline_policy") != "hard" {
+        return 1440;
+    }
+    match due(r) {
+        Some(day) if day < d => 0,
+        Some(day) if day == d => r
+            .f("due")
+            .split_whitespace()
+            .nth(1)
+            .and_then(minute)
+            .unwrap_or(1440),
+        _ => 1440,
+    }
 }
 fn urgent(r: Row, d: NaiveDate) -> bool {
     r.f("priority") == "P0" || due(r).is_some_and(|at| at <= d)
@@ -508,14 +533,17 @@ fn compute(
         let d = first
             .checked_add_signed(Duration::days(i))
             .ok_or("Invalid date")?;
-        let mut start = minute(field(profile, "Typical wake time")).unwrap_or(540);
+        let explicit_wake = minute(field(profile, "Typical wake time"));
+        let mut start = explicit_wake.unwrap_or(540);
         if d == today {
             start = start.max(now.hour() as usize * 60 + now.minute() as usize)
         }
         let end = minute(field(profile, "Typical sleep time")).unwrap_or(1260);
         let mut free = [false; 1440];
-        if start < end {
-            free[start..end].fill(true)
+        // A stated journey can start before the default working day, but never before an explicit wake time.
+        let wake = explicit_wake.unwrap_or(0);
+        if wake < end {
+            free[wake..end].fill(true)
         }
         let mut queue = vec![];
         let mut blocks = vec![];
@@ -601,6 +629,8 @@ fn compute(
                 ));
             }
         }
+        journey::place(a, &all, d, &mut free, &mut blocks, &mut risks)?;
+        free[..start].fill(false);
         if rolling && i % 7 == 0 {
             caught = false;
         }
@@ -941,7 +971,7 @@ fn compute(
                 && task.f("depends_on").is_empty()
             {
                 let duration = requested;
-                if initial_free
+                if initial_free[..cutoff(task, d)]
                     .windows(duration)
                     .enumerate()
                     .skip(earliest)
@@ -1003,7 +1033,7 @@ fn compute(
                 let i_day = i;
                 let suitable = |s, n| suggested.iter().all(|ranges| fits(ranges, s, n));
                 let slot_for = |n: usize, limit: usize| {
-                    free[..limit]
+                    free[..limit.min(cutoff(task, d))]
                         .windows(n)
                         .enumerate()
                         .skip(earliest)
@@ -1133,6 +1163,7 @@ fn compute(
                 ));
             }
         }
+        journey::companions(&all, d, &mut blocks);
         blocks.extend(retained);
         blocks.sort_by_key(|l| l.split_whitespace().find_map(window));
         let mut occupied = [false; 1440];
@@ -1345,6 +1376,7 @@ pub(crate) fn availability(all: &[Row], item: Row, day: NaiveDate) -> Vec<Vec<Wi
 
 pub(crate) fn preference(text: &str, sleep: usize) -> Option<Window> {
     match text.trim().to_ascii_lowercase().as_str() {
+        "any" | "any time" | "any free window" | "flexible" => Some((0, 1440)),
         "morning" => Some((0, 720)),
         "afternoon" => Some((720, 1020)),
         "evening" => Some((1020, sleep)),

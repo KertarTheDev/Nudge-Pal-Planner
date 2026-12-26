@@ -173,7 +173,8 @@ impl Timeline {
         }
         for (i, text) in days.iter().enumerate() {
             for line in text.lines() {
-                if line.starts_with("Calendar shortfall:")
+                if line.starts_with("Travel conflict:")
+                    || line.starts_with("Calendar shortfall:")
                     || line.ends_with("sessions outstanding")
                     || line.starts_with("Fixed conflict")
                 {

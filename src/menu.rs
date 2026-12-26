@@ -69,14 +69,44 @@ fn item(a: &Files, key: &str) -> Result<Page> {
         "participants",
         "period_days",
         "notice_days",
+        "deadline_policy",
+        "allows",
+        "alongside",
         "remind",
     ] {
         if !r.f(k).is_empty() {
             info += &format!("\n{k} {}", r.f(k))
         }
     }
+    if !r.f("journey").is_empty() {
+        info += &format!("\n\n{}", journey::describe(r.f("journey")));
+    }
     let mut keys = Vec::new();
     let pair = |label: &str, cmd: String| (label.into(), guard(a, &cmd));
+    if r.active() && matches!(id.split('-').next(), Some("T" | "R" | "A" | "C")) {
+        keys.push(vec![pair("Compatible activities", format!(":allows {id}"))]);
+    }
+    if r.active() && id.starts_with("T-") && !r.f("due").is_empty() {
+        keys.push(vec![
+            pair("Hard cutoff", format!("/edit {id} deadline_policy hard")),
+            pair("Allow recovery", format!("/edit {id} deadline_policy soft")),
+        ]);
+    }
+    if r.active() && id.starts_with("C-") && !r.f("start").is_empty() {
+        keys.push(vec![pair("🚗 Plan journey", format!(":ask trip {id}"))]);
+        if !r.f("journey").is_empty() {
+            keys.push(vec![
+                pair("Ready to leave", format!(":ask depart {id}")),
+                pair("Log actual drive", format!(":ask travel {id}")),
+            ]);
+        }
+    }
+    if id.starts_with("S-") && !matches!(r.f("status"), "done" | "dropped") {
+        keys.push(vec![
+            pair("🎧 Hands-free audio", format!(":ask companion {id} audio")),
+            pair("⏳ While waiting", format!(":ask companion {id} waiting")),
+        ]);
+    }
     if r.active() && id.starts_with("C-") && r.f("start").is_empty() {
         for line in r
             .raw
@@ -349,6 +379,28 @@ fn answer(path: &Path, field: &str, text: &str) -> Result<String> {
             } else {
                 fail("Enter date, hours and person")
             }
+        }
+        "trip" => Ok(format!(
+            "Plan the journey for the existing appointment {target}. {text} Call edit with the journey field to stage a change for confirmation. If any essential details are missing, ask first."
+        )),
+        "depart" | "travel" => Ok(format!("/{kind} {target} {text}")),
+        "observation" => Ok(format!("/answer {target} travel {text}")),
+        "companion" => {
+            let (id, k) = target.split_once(' ').ok_or("Missing type")?;
+            Ok(format!(
+                "/edit {id} alongside {k} {}",
+                text.parse::<usize>()?
+            ))
+        }
+        "audio" | "waiting" => {
+            let (mins, title) = text.split_once(' ').ok_or("Minutes and title needed")?;
+            if title.contains('|') {
+                return fail("Use plain text");
+            }
+            Ok(format!(
+                ":create S {title} | alongside={kind} {}",
+                mins.parse::<usize>()?
+            ))
         }
         "lead" if text.parse::<u16>().is_ok_and(|n| n <= 365) => {
             Ok(format!("/edit {target} notice_days {text}"))
@@ -678,6 +730,8 @@ pub fn route(
                 ("Reminder", ":ask capture reminder"),
                 ("Preference", ":ask capture M"),
                 ("Someday", ":ask capture S"),
+                ("🎧 Hands-free audio", ":ask audio"),
+                ("⏳ While waiting", ":ask waiting"),
                 ("Describe to model", ":ask model planner item"),
             ],
         )),
@@ -685,6 +739,27 @@ pub fn route(
             session,
             arg,
             match arg {
+                s if s.starts_with("trip ") => {
+                    "Describe your approach to this appointment for the model. Include the arrival target, tolerance for lateness, preparation, departure window, fast/typical/slow drive times and any optional stop. Exclude travel already counted elsewhere."
+                }
+                s if s.starts_with("depart ") => {
+                    "When will you be ready to leave? Send YYYY-MM-DD HH:MM. This replaces preparation for that date. Use YYYY-MM-DD clear to reset."
+                }
+                s if s.starts_with("travel ") => {
+                    "After parking, send the date, actual departure and driving minutes. Example: 2030-03-14 08:10 25."
+                }
+                s if s.starts_with("observation ") => {
+                    "Send yesterday's actual departure time and driving minutes, e.g. 08:10 25."
+                }
+                s if s.starts_with("companion ") => {
+                    "Minimum useful minutes? Only choose passive, preselected hands-free audio for driving or interruptible activities for waiting."
+                }
+                "audio" => {
+                    "Send minimum minutes and a title for passive audio to queue before driving, e.g. 15 History podcast."
+                }
+                "waiting" => {
+                    "Send minimum minutes and an interruptible idea, e.g. 5 Review flashcards."
+                }
                 s if s.starts_with("lead ") => "How many days ahead? Enter a number from 0 to 365.",
                 s if s.starts_with("reserved ") => {
                     "Enter the additional blocked hours, e.g. weekdays 08:00-08:30, Fri 17:00-18:00."
@@ -808,6 +883,22 @@ pub fn route(
             );
             None
         }
+        ":allows" => {
+            let a = read(path)?;
+            let mut buttons = vec![];
+            for (name, kind) in [
+                ("Hands-free audio", "audio"),
+                ("Free to pause and read", "waiting"),
+                ("None", "none"),
+            ] {
+                buttons.push(vec![(
+                    name.to_string(),
+                    guard(&a, &format!("/edit {arg} allows {kind}")),
+                )]);
+            }
+            buttons.push(vec![("Menu".into(), "/menu".into())]);
+            Some(("What is safe during this activity? For driving use only passive audio selected before leaving.".into(),buttons))
+        }
         ":questions" => Some(review::next(path, &read(path)?)?),
         ":conflicts" => Some(review::summary(path, &read(path)?, kind, arg)?),
         ":complete" => {
@@ -830,6 +921,20 @@ pub fn route(
         }
         return Ok(page);
     }
+    let assigned = session.pending.as_ref().is_some_and(|(old, new, _)| {
+        let prior = rows(old);
+        rows(new).iter().any(|r| {
+            r.id.starts_with("C-")
+                && r.f("allocation").starts_with("pending ")
+                && prior.iter().any(|v| {
+                    v.id == r.id
+                        && v.raw != r.raw
+                        && r.raw.lines().any(|l| {
+                            l.starts_with("- occurrence_") && !v.raw.lines().any(|s| s == l)
+                        })
+                })
+        })
+    });
     let followup = session.pending.as_ref().and_then(|(old, new, _)| {
         rows(new)
             .into_iter()
@@ -845,6 +950,20 @@ pub fn route(
     });
     session.guard = expected;
     let mut answer = session.run_checked(path, &cmd, receipt, authorized)?;
+    if cmd == "/confirm" && assigned && answer == "Saved" {
+        let (next, keys) = review::next(path, &read(path)?)?;
+        return Ok((format!("✅ Assignment saved.\n\n{next}"), keys));
+    }
+    if cmd.starts_with("/depart ") {
+        return Ok(page(
+            &answer,
+            &[
+                ("Today", "/today"),
+                ("Tomorrow", "/preview tomorrow"),
+                ("Conflicts", ":conflicts"),
+            ],
+        ));
+    }
     if cmd == "/confirm"
         && answer == "Saved"
         && let Some(changed) = followup
@@ -877,6 +996,9 @@ pub fn route(
                 if let [verb @ ("Change" | "/edit" | "Complete"), id, tail @ ..] = words.as_slice()
                     && let Some(r) = records.iter().find(|r| r.id == id.trim_end_matches('?'))
                 {
+                    if tail.first() == Some(&"journey") && !r.f("journey").is_empty() {
+                        return format!("{}\n{}", r.title, journey::describe(r.f("journey")));
+                    }
                     if *verb == "Complete" {
                         return format!("Complete {}?", r.title);
                     }
@@ -1084,6 +1206,55 @@ fn yesterday(path: &Path, a: &Files) -> Result<Page> {
         .iter()
         .find(|r| r.id == activity::base(key))
         .ok_or("Missing item")?;
+    if key.ends_with("-drive") {
+        let snapshot = planning::snapshot(path, *date)?;
+        let history = if snapshot.is_empty() {
+            a.get(&format!("schedule/{date}.md"))
+                .map_or("", String::as_str)
+        } else {
+            &snapshot
+        };
+        let (start, end, _) = history
+            .lines()
+            .filter_map(rolling::block)
+            .find(|(_, _, id)| id == key)
+            .ok_or("Expired review")?;
+        let at = schedule::time(start);
+        let mut keys = vec![vec![
+            (
+                "Other time".into(),
+                guard(a, &format!(":ask observation {date} {key}")),
+            ),
+            (
+                "Skip".into(),
+                guard(a, &format!("/answer {date} {key} skip")),
+            ),
+        ]];
+        let mut times = vec![15, 30, 45, 60, end - start];
+        times.sort_unstable();
+        times.dedup();
+        for group in times.chunks(3) {
+            keys.push(
+                group
+                    .iter()
+                    .map(|n| {
+                        (
+                            format!("{n} min"),
+                            guard(a, &format!("/answer {date} {key} travel {at} {n}")),
+                        )
+                    })
+                    .collect(),
+            )
+        }
+        keys.push(vec![("Menu".into(), "/menu".into())]);
+        return Ok((
+            format!(
+                "🚗 Yesterday · {}\n\nIf you left at {at}, how many minutes did the drive take? Choose Other time for a different departure.",
+                r.title
+            ),
+            keys,
+        ));
+    }
     let work = r.id.starts_with("C-");
     let action = |title: &str, verb: &str| {
         (
@@ -1237,6 +1408,12 @@ pub fn schedule_page(a: &Files, text: &str) -> Page {
                 "P1" => "🟠 ",
                 _ => "",
             };
+            let title = if journey::segment(key) {
+                line.split_once(key)
+                    .map_or(r.title, |(_, rest)| rest.trim())
+            } else {
+                r.title
+            };
             let start = schedule::time(s);
             let label = if line.contains("[provisional]") {
                 " (estimate)"
@@ -1245,13 +1422,23 @@ pub fn schedule_page(a: &Files, text: &str) -> Page {
             } else {
                 ""
             };
-            out += &format!("{start}–{} · {icon}{}{label}\n", schedule::time(e), r.title);
+            let extra = if journey::segment(key) {
+                ""
+            } else {
+                line.split_once(" · optional ").map_or("", |(_, v)| v)
+            };
+            out += &format!("{start}–{} · {icon}{}{label}\n", schedule::time(e), title);
+            if !extra.is_empty() {
+                out += &format!("  ↳ Optional {extra}\n");
+            }
             if keys.len() < 85 {
                 keys.push(vec![(
-                    format!("{start} · {}", r.title.chars().take(38).collect::<String>()),
+                    format!("{start} · {}", title.chars().take(38).collect::<String>()),
                     guard(a, &format!(":item {key}")),
                 )])
             }
+        } else if line.starts_with("Travel conflict:") {
+            out += &format!("\n⚠️ {line}\n");
         } else if line.starts_with("Fixed conflict") && !out.contains("⚠️ Fixed conflict") {
             out += "\n⚠️ Fixed conflict · check Conflicts.\n";
         } else if line == "OVERLOADED" {
@@ -1348,6 +1535,7 @@ pub fn friendly(text: &str) -> String {
         )
         .replace("/confirm or /cancel", "Choose Confirm or Cancel.")
         .replace("See /outlook.", "See Planning → Conflicts.")
+        .replace("deadline_policy", "deadline policy")
         .replace("available_windows", "available hours")
         .replace("estimate_min", "estimated minutes")
         .replace("remaining_min", "remaining minutes")

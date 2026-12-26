@@ -12,10 +12,19 @@ in local Git. The Rust application embeds RustE and works without Kilo.
 [Known limits](docs/roadmap.md) |
 [Tests](docs/local-model-evaluation.md)
 
-This guide covers **1.0.0-alpha.8**. Older ZIP releases use Kilo.
+This guide covers **1.0.0-alpha.9**. Older ZIP releases use Kilo.
 When upgrading an existing Linux installation, repeat /approve-model for each
 workspace after selecting your model and background settings. See the
 [upgrade guide](package/README.md#upgrade-from-alpha1).
+
+## Planning around travel
+
+Choose **My tasks > Calendar**, open a timed appointment and tap **Plan journey**.
+Describe preparation, a departure window, drive estimates and an optional stop.
+NudgePal protects the appointment and estimates when to skip the stop. **Ready
+to leave** updates one occurrence. Review actual driving minutes the next day.
+See [journeys and compatible activities](package/README.md#journeys-and-compatible-activities)
+for timing policies, limits and offline examples.
 
 ## Reviewing a plan in Telegram
 

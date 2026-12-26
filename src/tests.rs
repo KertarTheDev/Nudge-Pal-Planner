@@ -1513,3 +1513,225 @@ fn telegram_question_reservations_keep_source_notes() {
             .any(|w| w == (840, 870))
     );
 }
+
+const TRIP: &str = "soft 10; step 10 10:30-12:00 Prepare; wait 5 11:00-11:45 Collect badge; drive 11:05-11:45 11:05 15/20/25,11:30 25/35/45; stop 15 Cafe";
+#[test]
+fn trip_segments_reserve_capacity_and_change_only_one_day() {
+    let (_, mut a) = live_sample();
+    let today = clock(&a).unwrap().date_naive();
+    let day = today.succ_opt().unwrap();
+    go(
+        &mut a,
+        &format!(
+            "/add C Lecture | date={day} | repeats=daily | start=12:00 | end=13:00 | journey={TRIP}"
+        ),
+    );
+    let id = rows(&a)[0].id.to_owned();
+    go(&mut a, "/add S Space podcast | alongside=audio 10");
+    go(&mut a, "/add S Read invitations | alongside=waiting 5");
+    go(
+        &mut a,
+        "/add T Sort exhibits | estimate_min=50 | available_windows=11:00-12:00",
+    );
+    let mut plan = go(&mut a, "/preview tomorrow");
+    assert!(
+        plan.contains("11:15-11:35")
+            && plan.contains("Cafe only if there by 11:35")
+            && plan.contains("11:00-11:10"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("hands-free audio: Space podcast")
+            && plan.contains("while free: Read invitations")
+    );
+    assert!(!plan.contains(" Sort exhibits\n"));
+    let rendered = menu::friendly(&menu::schedule_page(&a, &plan).0);
+    assert!(
+        !rendered.contains(&id)
+            && rendered.contains("Drive to Lecture")
+            && rendered.contains("Optional · Cafe"),
+        "{rendered}"
+    );
+    go(&mut a, &format!("/depart {id} {day} 11:34"));
+    plan = go(&mut a, "/preview tomorrow");
+    assert!(
+        plan.contains("late arrival")
+            && plan.contains("ETA 12:09")
+            && plan.contains("go directly")
+            && !plan.contains("Cafe")
+            && !plan.contains("Prepare"),
+        "{plan}"
+    );
+    assert!(plan.contains("12:00-13:00"));
+    assert!(go(&mut a, &format!("/preview {}", day.succ_opt().unwrap())).contains("Cafe"));
+    go(&mut a, &format!("/depart {id} {day} clear"));
+    assert!(go(&mut a, "/preview tomorrow").contains("Cafe"));
+    go(
+        &mut a,
+        &format!("/edit {id} journey {}", TRIP.replace("soft", "hard")),
+    );
+    go(&mut a, &format!("/depart {id} {day} 11:34"));
+    assert!(go(&mut a, "/preview tomorrow").contains("Travel conflict"));
+}
+#[test]
+fn journey_validation_and_learning_are_scoped() {
+    let (_, mut a) = live_sample();
+    for input in [
+        "/add T Wrong | journey=soft 10; drive 11:00-11:10 11:00 5/10/15",
+        "/add C Wrong | start=12:00 | journey=hard 0; drive 11:00-11:15 11:00 30/25/35",
+        "/add S Wrong | alongside=typing 5",
+        "/add C Wrong | journey=hard 0; drive 11:00-11:15 11:00 20/25/30",
+    ] {
+        assert!(command(&mut a, input).is_err(), "{input}")
+    }
+    let day = clock(&a).unwrap().date_naive();
+    go(
+        &mut a,
+        &format!(
+            "/add C Talk | date=2010-01-01 | repeats=daily | start=12:00 | end=13:00 | journey={TRIP}"
+        ),
+    );
+    let id = rows(&a)[0].id.to_owned();
+    for (i, n) in [25, 28, 45].iter().enumerate() {
+        let date = day - chrono::Duration::days(i as i64 + 1);
+        let input = format!("/travel {id} {date} 11:12 {n}");
+        go(&mut a, &input);
+        assert!(command(&mut a, &input).is_err());
+    }
+    let plan = go(&mut a, "/preview tomorrow");
+    assert!(plan.contains("15/28/45 min (learned)"), "{plan}");
+    let next = day.succ_opt().unwrap();
+    go(&mut a, &format!("/depart {id} {next} 11:33"));
+    assert!(go(&mut a, "/preview tomorrow").contains("25/35/45 min"));
+    assert!(command(&mut a, &format!("/travel {id} {next} 11:12 30")).is_err());
+}
+
+#[test]
+fn hard_cutoff_and_compatible_ideas() {
+    let (_, mut a) = live_sample();
+    go(
+        &mut a,
+        "/add T Submit entry | priority=P0 | due=2010-01-01 | deadline_policy=hard",
+    );
+    go(
+        &mut a,
+        "/add T Return supplies | priority=P1 | due=2010-01-01 | deadline_policy=soft",
+    );
+    go(&mut a, "/add S Audio essay | alongside=audio 10");
+    go(&mut a, "/add S Check post | alongside=waiting 5");
+    go(
+        &mut a,
+        "/add T Sweep porch | estimate_min=20 | allows=audio",
+    );
+    let plan = go(&mut a, "/preview tomorrow");
+    let slots = plan
+        .lines()
+        .filter(|l| rolling::block(l).is_some())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        slots.contains("Return supplies") && !slots.contains("Submit entry"),
+        "{plan}"
+    );
+    assert!(
+        slots.contains("Sweep porch · optional hands-free audio: Audio essay")
+            && !slots.contains("Check post"),
+        "{plan}"
+    );
+    assert!(
+        !schedule::recommend(&a, "60")
+            .unwrap()
+            .contains("Submit entry")
+    );
+}
+
+#[test]
+fn trip_review_is_explicit_and_undoable() {
+    let (tmp, mut a) = live_sample();
+    let day = clock(&a).unwrap().date_naive().pred_opt().unwrap();
+    go(
+        &mut a,
+        &format!("/add C Talk | date={day} | start=12:00 | end=13:00 | journey={TRIP}"),
+    );
+    let id = rows(&a)[0].id.to_owned();
+    a.insert(format!("schedule/{day}.md"),format!("11:15-11:35 {id}@{day}-drive Drive to Talk\n11:35-11:50 {id}@{day}-stop Optional\n12:00-13:00 {id}@{day}-01 Talk"));
+    let p = tmp.path();
+    let repo = Repo::open(p).unwrap();
+    repo.save(&repo.read().unwrap(), &a, "Fixture").unwrap();
+    drop(repo);
+    let mut user = Session::default();
+    let mut tap = |input: &str| menu::route(&mut user, p, input, "", || Ok(true)).unwrap();
+    let (prompt, keys) = tap(":yesterday");
+    assert!(prompt.contains("11:15"), "{prompt}");
+    let key = &keys
+        .iter()
+        .flatten()
+        .find(|(name, _)| name == "30 min")
+        .unwrap()
+        .1;
+    tap(key);
+    let data = Repo::open(p).unwrap().read().unwrap();
+    assert!(intent::outstanding(p, &data).unwrap().is_empty());
+    assert!(data["data/travel.md"].contains("11:15 30"));
+    tap("/undo");
+    tap("/confirm");
+    let data = Repo::open(p).unwrap().read().unwrap();
+    assert_eq!(intent::outstanding(p, &data).unwrap().len(), 1);
+}
+
+#[test]
+fn early_trip_without_wake_time_and_fixed_conflicts() {
+    let (_, mut a) = live_sample();
+    go(&mut a, "/profile Typical wake time=");
+    let next = clock(&a).unwrap().date_naive().succ_opt().unwrap();
+    go(
+        &mut a,
+        &format!(
+            "/add C Ferry | date={next} | start=08:00 | end=09:00 | journey=hard 10; drive 07:00-07:45 07:00 15/20/35"
+        ),
+    );
+    let plan = go(&mut a, "/preview tomorrow");
+    assert!(plan.contains("07:25-07:45"), "{plan}");
+    go(&mut a, "/profile Typical wake time=07:30");
+    let plan = go(&mut a, "/preview tomorrow");
+    assert!(plan.contains("Travel conflict") && !plan.contains("Drive to Ferry"));
+    go(&mut a, "/profile Typical wake time=06:00");
+    go(
+        &mut a,
+        &format!("/add C Phone call | date={next} | start=07:20 | end=07:40"),
+    );
+    let plan = go(&mut a, "/preview tomorrow");
+    assert!(plan.contains("Travel conflict") && plan.contains("Phone call"));
+}
+
+#[test]
+fn confirmed_assignment_continues_with_relevant_questions() {
+    let (tmp, mut a) = live_sample();
+    let day = clock(&a).unwrap().date_naive();
+    go(
+        &mut a,
+        "/add C Studio class | allocation=pending daily 45 | notice_days=0",
+    );
+    go(
+        &mut a,
+        "/profile Commute or travel constraints=leave by 08:20 weekdays",
+    );
+    let id = rows(&a)[0].id.to_owned();
+    let p = tmp.path();
+    let repo = Repo::open(p).unwrap();
+    repo.save(&repo.read().unwrap(), &a, "Fixture").unwrap();
+    drop(repo);
+    let mut user = Session::default();
+    let mut tap = |input: &str| menu::route(&mut user, p, input, "", || Ok(true)).unwrap();
+    assert!(tap(":questions").0.contains("organizer"));
+    tap(&format!(
+        "/propose-calendar {id} occurrence {day} 14:00-14:45"
+    ));
+    let next = tap("/confirm").0;
+    assert!(
+        next.contains("Assignment saved")
+            && next.contains("08:20")
+            && next.contains("already included"),
+        "{next}"
+    );
+}

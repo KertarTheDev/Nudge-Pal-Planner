@@ -193,6 +193,77 @@ and saved schedule slots are decisions recorded in data/activity-log.md in
 the private Git workspace. Review reports postponements, saved slots and
 time since recorded progress. Untracked work can still be marked done.
 
+## Journeys and compatible activities
+
+Open My tasks > Calendar, select an appointment with a fixed start and tap
+Plan journey. Describe the trip to the approved model. For example, "I want
+to arrive ten minutes early. Lateness is acceptable. I need ten minutes to
+pack and five minutes waiting at the desk. I can drive between 11:05 and
+11:45. Allow 15/20/25 minutes before 11:30 or 25/35/45 later. Stop for
+coffee for 15 minutes if there is time." Provide the time windows for the
+preparatory steps when asked. Check the proposed change before confirming.
+Telegram refreshes its typing indicator while processing a chat request.
+This is best effort and depends on connectivity.
+
+Use the actual appointment hours. Remove any travel padding included in
+those hours before adding a separate journey. Avoid a second profile
+reservation for the same minutes. Here is the equivalent offline format.
+
+```text
+/add C Gallery briefing | date=2030-03-12 | start=12:00 | end=13:00 | repeats=weekly
+/edit EVENT_ID journey soft 10; step 10 10:30-12:00 Pack; wait 5 11:00-11:45 Check in; drive 11:05-11:45 11:05 15/20/25,11:30 25/35/45; stop 15 Coffee
+/preview 2030-03-12
+/depart EVENT_ID 2030-03-12 11:34
+/depart EVENT_ID 2030-03-12 clear
+```
+
+Replace EVENT_ID with the calendar ID. Enter one line at a time in the
+planner, not the shell. The first number specifies preferred minutes early.
+Hard arrivals must fit even with the slow estimate. Soft arrivals use the
+typical time and flag possible delays. The appointment stays at its fixed
+time. If arrival is late, the driving block ends visually at the appointment
+boundary and the ETA shows the expected delay. When no complete approach
+fits, check Conflicts. No journey time is held for an infeasible approach.
+
+Use up to eight contiguous step or wait clauses with a duration in minutes
+and a window containing that entire step. They lead into one drive. Enter
+fast/typical/slow minutes for each departure band. Start the first band at
+the earliest departure. The planner favors the arrival target, then a
+possible stop, lower delay risk and a later departure. The stop is optional
+and must fit before the target. The arrival buffer absorbs traffic delays.
+
+Ready to leave overrides one day's departure, omitting preparation for
+that date. Enter the date and time while stationary. Use clear to restore
+the usual approach. No location tracking or live traffic service is used.
+Only same-day journeys to timed appointments are supported.
+
+After parking, use Log actual drive or Review > Yesterday. If departure
+differed from the plan choose Other time. Skip records no driving sample.
+For example, after the trip use `/travel EVENT_ID 2030-03-12 11:12 25`.
+One observation per event date is saved in data/travel.md. After three
+samples the median of up to 15 most recently recorded prior drives in the
+same departure band and journey supplies the typical time. Observations
+can widen the fast and slow estimates. Editing the journey starts a new
+sample group. Undo reverses the last decision.
+
+Capture > Hands-free audio or While waiting creates an optional idea. Enter
+minimum useful minutes and a title. Mark another activity using Compatible
+activities to allow a matching suggestion. Choose only preselected passive
+audio for driving. Never interact with a device while driving. Waiting
+ideas assume you are free to pause and read. Compatibility labels are your
+decision. Suggestions take no additional time and never create debt.
+
+```text
+/add S Music history podcast | alongside=audio 10
+/add S Review flashcards | alongside=waiting 5
+/edit TASK_ID allows audio
+/edit TASK_ID deadline_policy hard
+```
+
+Hard cutoff prevents new allocations beyond a one-time task's due date or
+time. Missed tasks remain visible for review. Allow recovery restores the
+default soft policy. Existing locks must be reviewed separately.
+
 ## Planning questions
 
 Under Settings > Diagnostics, Refresh review asks the approved model to
@@ -568,7 +639,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 through alpha.8 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 through alpha.9 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.

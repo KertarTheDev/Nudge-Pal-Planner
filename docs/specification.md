@@ -143,3 +143,19 @@ current records, eligible dates and validated planning advice. Model advice
 can prioritize questions but cannot create a reservation. Save additional
 profile blocks separately from source prose. Scope answers to the current
 workspace revision. Explicit postponements last until the next local date.
+
+## Journeys and timing policies
+
+Resolve timed appointments and locks before same-day journey chains. Use
+explicit preparation windows and departure bands. Reserve each feasible
+approach once before flexible work. Keep appointment times intact and
+surface infeasible journeys. Prefer early arrival and make stops conditional.
+Hard arrivals use the slow bound. Soft arrivals allow an explicit delay.
+Separate one-date readiness overrides and actual drive evidence from the
+recurring pattern. Never infer completion from elapsed travel. Learn only
+from earlier reported observations for that journey and departure band.
+Only explicitly compatible activities may receive optional companions.
+Reserve no extra time for them and allow only passive audio during drives.
+Default one-time deadlines retain overdue recovery. Explicit hard cutoffs
+limit new allocations. Keep account-scoped Telegram typing feedback free
+of planner content and stop it when processing ends or approval changes.

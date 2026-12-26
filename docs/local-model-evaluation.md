@@ -236,3 +236,12 @@ two profile fields for clarification. It retained a work-hours question
 despite an existing flexible duty. This illustrates why the user can decline
 additional blocks. Separate offline Telegram tests cover the rendered
 summary and buttons. The production bot was not polled.
+
+## Alpha.9
+
+In a fictional OpenRouter Qwen4 35B trial the first request produced a prose
+proposal only. Explicitly requesting a staged edit in the journey prompt
+produced an edit of the existing calendar item with both departure bands,
+the supplied step windows and a conditional stop. The noninteractive test
+discarded the proposal. No production chat was used. Automated fixtures
+exercise the scheduler and the recorded travel decision separately.

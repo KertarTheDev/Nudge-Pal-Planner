@@ -75,3 +75,14 @@ refresh latency on the deployment bot with LAN inference. Model filtering
 can miss relevant questions or retain redundant ones. Check the local
 Constraints report when reviewing assumptions. Repeated identical conflicts
 are grouped by message. Different shortfalls may still appear separately.
+
+## Alpha.9 qualification gaps
+
+Check native Pi latency, LAN model journey edits, repeating typing indicators
+through a proxy and review after midnight. Estimates are local observations,
+not live traffic forecasts. Only one inbound same-day drive per timed event,
+contiguous prep and one optional destination stop are supported. Route
+changes restart sampling. The scheduler uses explicit compatibility classes
+and minimum minutes. It cannot infer real-world attention or safety. Check
+overlapping approaches, changing travel patterns, truncated appointments
+and clock transitions before relying on time-critical arrangements.

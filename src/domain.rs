@@ -146,6 +146,7 @@ fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result
         );
     }
     let target = value.trim();
+    journey::validate(owner, key, target)?;
     if key == "allocation"
         && (!owner.starts_with("C-")
             || calendar::rule(target).is_none()
@@ -174,6 +175,11 @@ fn validate_link(all: &[Row<'_>], owner: &str, key: &str, value: &str) -> Result
         let valid = match key.to_lowercase().as_str() {
             "trigger" | "released" if !(owner.starts_with("R-") || owner.starts_with("T-")) => {
                 false
+            }
+            "deadline_policy" => owner.starts_with("T-") && matches!(target, "hard" | "soft"),
+            "allows" => {
+                matches!(owner.split('-').next(), Some("T" | "A" | "R" | "C"))
+                    && matches!(target, "audio" | "waiting" | "none")
             }
             "kind" => matches!(target, "optional" | "obligation" | "routine" | "workload"),
             "effect" => {
@@ -275,6 +281,12 @@ pub fn edit(a: &mut Files, id: &str, k: &str, v: &str) -> Result<()> {
     } else {
         set(r.raw, k, v)
     };
+    if matches!(k, "journey" | "start" | "allocation")
+        && !field(&new, "journey").is_empty()
+        && field(&new, "start").is_empty()
+    {
+        return fail("Journey needs a timed appointment");
+    }
     let text = a[&key].replacen(&format!("\n### {}", r.raw), &format!("\n### {new}"), 1);
     a.insert(key, text);
     Ok(())
@@ -325,6 +337,9 @@ pub fn add(a: &mut Files, arg: &str, d: NaiveDate) -> Result<String> {
         } else {
             record = set(&record, k, v)
         }
+    }
+    if !field(&record, "journey").is_empty() && field(&record, "start").is_empty() {
+        return fail("Journey needs a timed appointment");
     }
     if !field(&record, "allocation").is_empty() && !field(&record, "start").is_empty() {
         return fail("Choose fixed or flexible timing");
