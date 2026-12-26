@@ -1068,7 +1068,7 @@ fn compute(
                                 !opportunities.is_empty() && !fits(&opportunities, *i, n),
                                 near && distance > 0,
                                 outside,
-                                i_day == 0 && previous.is_some() && distance > 0,
+                                i_day < 7 && previous.is_some() && distance > 0,
                                 mismatch,
                                 if i_day < 7 { distance } else { *i },
                             )

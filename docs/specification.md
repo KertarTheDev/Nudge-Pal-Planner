@@ -159,3 +159,14 @@ Reserve no extra time for them and allow only passive audio during drives.
 Default one-time deadlines retain overdue recovery. Explicit hard cutoffs
 limit new allocations. Keep account-scoped Telegram typing feedback free
 of planner content and stop it when processing ends or approval changes.
+
+## Schedule continuity
+
+Refresh elapsed capacity hourly on demand. Reuse the assessment while the
+local day and strategic inputs match. Show the original assessment age.
+Explicit review requests a fresh assessment without erasing the prior
+allocation. Prefer still feasible times throughout the detailed week.
+Recheck confirmed windows, earliest dates, deadlines and interruptions on
+reflow. Minimum duration alone implies no cutoff. Show saved timing fields
+in Telegram and offer a validated whole-session hours edit. Accept multiline
+model descriptions while keeping structured command fields single-line.

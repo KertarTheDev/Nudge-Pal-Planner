@@ -86,3 +86,16 @@ changes restart sampling. The scheduler uses explicit compatibility classes
 and minimum minutes. It cannot infer real-world attention or safety. Check
 overlapping approaches, changing travel patterns, truncated appointments
 and clock transitions before relying on time-critical arrangements.
+
+## Telegram follow-up
+
+Verify multiline journey descriptions on the deployed client and LAN model.
+Structured command fields still require a single line. Check appointments with
+travel included before proposing an approach to avoid double reservations.
+
+## Alpha.10 qualification gaps
+
+Measure changes across local midnight and explicit model reviews on the Pi.
+Rebuilding elapsed capacity, a changed priority or new model guidance can
+still move flexible work. Previous slots are preferences. Test the allowed
+hours flow with localized input and competing project restrictions.

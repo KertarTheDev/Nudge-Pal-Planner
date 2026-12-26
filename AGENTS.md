@@ -18,3 +18,19 @@ Telegram is the primary daily interface. Keep source IDs inside opaque actions.
 Maintain forecasts, review checkpoints and reminder state per workspace.
 External availability is context. Only explicit commitments consume capacity.
 Never turn an elapsed workload into debt or elapsed time into completion.
+
+When a durable design constraint changes, update these instructions and
+docs/specification.md in the same change. Review package/AGENTS.md for
+model-facing decisions. Keep implementation details in the specification,
+qualification gaps in the roadmap and personal preferences in private data.
+Add a fictional regression test for each scheduling invariant.
+
+Keep one automatic 30-day allocation with a detailed first week. Reading
+a view must not trigger a reshuffle. Preserve feasible placements across
+refreshes and restarts. Recheck deadlines, prerequisites, availability and
+interruptions before honoring a prior placement. Respect earliest starts
+and fit whole sessions inside hard windows. Preferences only rank options.
+Keep travel separate from appointment time and count each interval once.
+Offer common decisions through Telegram buttons and show saved constraints.
+Ask one actionable question at a time. Keep pending decisions authoritative
+in the service and bind confirmations to the exact proposal.

@@ -61,6 +61,9 @@ fn item(a: &Files, key: &str) -> Result<Page> {
         "cadence",
         "target_frequency",
         "work_date",
+        "earliest_start",
+        "available_windows",
+        "preferred_windows",
         "allocation",
         "start",
         "end",
@@ -85,6 +88,9 @@ fn item(a: &Files, key: &str) -> Result<Page> {
     let pair = |label: &str, cmd: String| (label.into(), guard(a, &cmd));
     if r.active() && matches!(id.split('-').next(), Some("T" | "R" | "A" | "C")) {
         keys.push(vec![pair("Compatible activities", format!(":allows {id}"))]);
+    }
+    if r.active() && matches!(id.split('-').next(), Some("T" | "R" | "PRJ")) {
+        keys.push(vec![pair("🕒 Allowed hours", format!(":ask hours {id}"))]);
     }
     if r.active() && id.starts_with("T-") && !r.f("due").is_empty() {
         keys.push(vec![
@@ -341,10 +347,23 @@ fn minutes(n: i64, action: &str) -> Result<String> {
 }
 fn answer(path: &Path, field: &str, text: &str) -> Result<String> {
     let (kind, target) = field.split_once(' ').unwrap_or((field, ""));
+    // Only descriptions addressed to the model accept paragraphs. Keep the
+    // fixed wrapper so a line that looks like a command stays user text.
+    if matches!(kind, "trip" | "model") && !text.trim().is_empty() {
+        let text = text.trim();
+        return Ok(if kind == "trip" {
+            format!(
+                "Plan the journey for the existing appointment {target}. {text} Call edit with the journey field to stage a change for confirmation. If any essential details are missing, ask first."
+            )
+        } else {
+            format!("Capture a {target} from this description. Check for duplicates first. {text}")
+        });
+    }
     if text.contains(['\n', '\r']) || text.is_empty() {
         return fail("One line required");
     }
     match kind {
+        "hours" if !text.contains('|') => Ok(format!("/edit {target} available_windows {text}")),
         "hour" => {
             let n = text.parse::<u8>()?;
             if n > 23 {
@@ -380,9 +399,6 @@ fn answer(path: &Path, field: &str, text: &str) -> Result<String> {
                 fail("Enter date, hours and person")
             }
         }
-        "trip" => Ok(format!(
-            "Plan the journey for the existing appointment {target}. {text} Call edit with the journey field to stage a change for confirmation. If any essential details are missing, ask first."
-        )),
         "depart" | "travel" => Ok(format!("/{kind} {target} {text}")),
         "observation" => Ok(format!("/answer {target} travel {text}")),
         "companion" => {
@@ -473,9 +489,6 @@ fn answer(path: &Path, field: &str, text: &str) -> Result<String> {
             };
             Ok(format!(":create {arg}"))
         }
-        "model" => Ok(format!(
-            "Capture a {target} from this description. Check for duplicates first. {text}"
-        )),
         _ => fail("Input expired"),
     }
 }
@@ -739,6 +752,9 @@ pub fn route(
             session,
             arg,
             match arg {
+                s if s.starts_with("hours ") => {
+                    "Replace this item's allowed hours. The whole session must fit. Include every allowed day, e.g. 08:00-20:00 or weekdays 08:00-18:00, weekends 10:00-19:00."
+                }
                 s if s.starts_with("trip ") => {
                     "Describe your approach to this appointment for the model. Include the arrival target, tolerance for lateness, preparation, departure window, fast/typical/slow drive times and any optional stop. Exclude travel already counted elsewhere."
                 }
@@ -1536,6 +1552,8 @@ pub fn friendly(text: &str) -> String {
         .replace("/confirm or /cancel", "Choose Confirm or Cancel.")
         .replace("See /outlook.", "See Planning → Conflicts.")
         .replace("deadline_policy", "deadline policy")
+        .replace("preferred_windows", "preferred hours")
+        .replace("earliest_start", "earliest start")
         .replace("available_windows", "available hours")
         .replace("estimate_min", "estimated minutes")
         .replace("remaining_min", "remaining minutes")
@@ -1554,4 +1572,50 @@ pub fn friendly(text: &str) -> String {
         .replace("allocation flex weekdays", "flexible minutes per weekday")
         .replace("allocation flex", "flexible work on")
         .replace("allocation pending", "one appointment per week on")
+}
+
+#[test]
+fn model_descriptions_accept_paragraphs_but_local_fields_stay_single_line() {
+    let path = Path::new(".");
+    let notes = "Arrive early.\r\n\r\n/undo\nLeave after breakfast.";
+    for input in ["trip C-20300512-001", "model planner item"] {
+        let message = answer(path, input, notes).unwrap();
+        assert!(message.contains(notes));
+        assert!(!message.starts_with(['/', ':']));
+    }
+    assert!(
+        answer(path, "trip C-20300512-001", notes)
+            .unwrap()
+            .contains("appointment C-20300512-001")
+    );
+    for input in [
+        "note",
+        "capture T",
+        "depart C-20300512-001",
+        "due T-20300512-001",
+    ] {
+        assert!(answer(path, input, notes).is_err());
+    }
+}
+
+#[test]
+fn guided_hours_override_late_routine_hint() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut a = Repo::open(tmp.path()).unwrap().read().unwrap();
+    command(&mut a, "/profile Typical sleep time=23:30").unwrap();
+    command(
+        &mut a,
+        "/add R Pottery | cadence=every day | estimate_min=20 | preferred_windows=22:00-23:00",
+    )
+    .unwrap();
+    let id = rows(&a)[0].id.to_string();
+    let input = answer(tmp.path(), &format!("hours {id}"), "09:00-21:00").unwrap();
+    command(&mut a, &input).unwrap();
+    let day = clock(&a).unwrap().date_naive().succ_opt().unwrap();
+    let mut advice = planning::Advice::default();
+    advice.anchors.insert(id.clone(), vec![(day, 1320, 1340)]);
+    let plan = rolling::Timeline::build(&a, &advice).unwrap();
+    let slots = plan.slots();
+    assert!(slots[&id].iter().any(|(d, _, _)| *d == day));
+    assert!(slots[&id].iter().all(|(_, s, e)| *s >= 540 && *e <= 1260));
 }

@@ -202,7 +202,8 @@ type Revision = [u8; 32];
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Forecast {
     key: Revision,
-    reviewed: bool,
+    #[serde(default)]
+    reviewed_at: Option<i64>,
     strategy: Revision,
     projection: Revision,
     created: i64,
@@ -324,8 +325,8 @@ fn disk(path: &Path) -> Option<Forecast> {
         .ok()
         .filter(|f| f.live.days.len() == 30)
 }
-fn seed(path: &Path, a: &Files) -> Advice {
-    let Some(f) = disk(path) else {
+fn seed(prior: Option<Forecast>, a: &Files, same_strategy: bool) -> Advice {
+    let Some(f) = prior else {
         return Advice::default();
     };
     let mut advice = f.advice;
@@ -336,7 +337,7 @@ fn seed(path: &Path, a: &Files) -> Advice {
     advice
         .adjustments
         .retain(|id, _| records.iter().any(|r| r.active() && r.id == id));
-    if f.strategy != strategy(a) || !(0..3600).contains(&(now() - f.created)) {
+    if !same_strategy {
         advice.focus.clear();
         advice.adjustments.clear();
         advice.calendar.clear();
@@ -472,23 +473,22 @@ fn current(path: &Path, a: &Files) -> Result<Forecast> {
         remember(index, a, f.clone());
         return Ok(f);
     }
-    let old = prior.filter(|f| {
-        f.reviewed
-            && f.strategy == strategy
-            && f.live.first == index.1
-            && (0..3600).contains(&(now() - f.created))
-    });
-    let advice = seed(path, a);
+    // The hourly allocation refresh is independent of the daily assessment.
+    let reviewed_at = prior
+        .as_ref()
+        .filter(|f| f.strategy == strategy && f.live.first == index.1 && f.created <= now())
+        .and_then(|f| f.reviewed_at);
+    let advice = seed(prior, a, reviewed_at.is_some());
     let live = rolling::Timeline::build(a, &advice)?;
     let f = Forecast {
         key,
         strategy,
         projection,
-        created: old.as_ref().map_or_else(now, |f| f.created),
+        created: now(),
         alternatives: alternatives(&advice),
         advice,
         live,
-        reviewed: old.is_some(),
+        reviewed_at,
     };
     remember(index, a, f.clone());
     Ok(f)
@@ -527,7 +527,7 @@ pub fn serve(path: &Path, a: &mut Files, input: &str) -> Result<String> {
 pub fn local_view(path: &Path, a: &mut Files, input: &str) -> Result<String> {
     let f = current(path, a)?;
     let text = f.live.view(a, input, &f.advice)?;
-    if f.reviewed {
+    if f.reviewed_at.is_some() {
         return Ok(format!("Previously reviewed plan.\n{text}"));
     }
     Ok(format!("Local estimate (no model review).\n{text}"))
@@ -543,7 +543,7 @@ pub fn reviewed(
     let first = clock(a)?.date_naive();
     let key = revision(a);
     let index = (path.canonicalize()?, first);
-    let cached = current(path, a).ok().filter(|f| f.reviewed);
+    let cached = current(path, a).ok().filter(|f| f.reviewed_at.is_some());
     let forecast = if let Some(f) = cached {
         let response = f.live.view(a, input, &f.advice)?;
         return Ok(format!("Previously reviewed plan.\n{response}"));
@@ -601,11 +601,7 @@ pub fn reviewed(
                 .ok_or("Missing planning response")?
                 .into())
         };
-        let mut advice = seed(path, a);
-        advice.focus.clear();
-        advice.adjustments.clear();
-        advice.calendar.clear();
-        advice.ask_profile = None;
+        let mut advice = seed(disk(path), a, false);
         advice.apply(a, first, &assess("strategy", "", &month)?)?;
         let draft = rolling::Timeline::build(a, &advice)?;
         advice.apply(a, first, &assess("review", &draft.week(), &draft.summary)?)?;
@@ -625,7 +621,7 @@ pub fn reviewed(
             alternatives: candidates,
             advice,
             live,
-            reviewed: true,
+            reviewed_at: Some(now()),
         };
         remember(index, a, f.clone());
         f
@@ -652,8 +648,9 @@ pub fn automatic() -> bool {
 
 pub fn reconsider(path: &Path, a: &Files) -> Result<()> {
     let idx = index(path, a)?;
-    database(&idx.0)?.execute("DELETE FROM forecast", [])?;
-    CACHE.lock().unwrap().remove(&idx);
+    let mut prior = current(path, a)?;
+    prior.reviewed_at = None;
+    remember(idx, a, prior);
     Ok(())
 }
 
@@ -698,7 +695,7 @@ fn durable_plan_excludes_unconfirmed_changes() {
     assert_eq!(projection(&note), projection(&data));
     assert_eq!(current(p, &note).unwrap().live.days, initial.live.days);
     reconsider(p, &data).unwrap();
-    assert!(disk(p).is_none());
+    assert_eq!(disk(p).unwrap().live.days, initial.live.days);
 }
 
 pub fn snapshot(path: &Path, d: NaiveDate) -> Result<String> {
@@ -725,8 +722,12 @@ pub fn diagnostics(path: &Path, a: &Files) -> Result<String> {
     Ok(format!(
         "Model: {}\nForecast: {} · {} min old\nBackground review: {}\nDay: {}\nUse Refresh review to request a new assessment.",
         env::var("NUDGEPAL_MODEL").unwrap_or_else(|_| "not configured".into()),
-        if f.reviewed { "reviewed" } else { "local" },
-        (now() - f.created) / 60,
+        if f.reviewed_at.is_some() {
+            "reviewed"
+        } else {
+            "local"
+        },
+        (now() - f.reviewed_at.unwrap_or(f.created)) / 60,
         if automatic() { "on" } else { "off" },
         f.live.first
     ))
@@ -734,5 +735,61 @@ pub fn diagnostics(path: &Path, a: &Files) -> Result<String> {
 
 pub fn assessment(path: &Path, a: &Files) -> Result<(Advice, rolling::Timeline, bool)> {
     let f = current(path, a)?;
-    Ok((f.advice, f.live, f.reviewed))
+    Ok((f.advice, f.live, f.reviewed_at.is_some()))
+}
+
+#[test]
+fn refresh_keeps_reviewed_slots_until_constraints_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path();
+    let repo = Repo::open(p).unwrap();
+    let before = repo.read().unwrap();
+    let mut data = before.clone();
+    let first = clock(&data).unwrap().date_naive();
+    let day = first.succ_opt().unwrap();
+    command(
+        &mut data,
+        &format!("/add T Visit gallery | earliest_start={day} | estimate_min=30"),
+    )
+    .unwrap();
+    repo.save(&before, &data, "Fixture").unwrap();
+    drop(repo);
+    let id = rows(&data)[0].id.to_string();
+    let idx = index(p, &data).unwrap();
+    let mut f = current(p, &data).unwrap();
+    f.advice
+        .apply(
+            &data,
+            first,
+            &json!({"focus":[id],"adjust":[{"id":id,"hours":"16:00-18:00"}]}).to_string(),
+        )
+        .unwrap();
+    f.live = rolling::Timeline::build(&data, &f.advice).unwrap();
+    let expected = f.live.days[1].clone();
+    assert!(expected.contains("16:00-16:30"), "{expected}");
+    f.created = now() - 3700;
+    let reviewed = Some(f.created);
+    f.reviewed_at = reviewed;
+    remember(idx.clone(), &data, f);
+    CACHE.lock().unwrap().remove(&idx);
+    let restored = current(p, &data).unwrap();
+    assert_eq!(restored.reviewed_at, reviewed);
+    assert_eq!(restored.live.days[1], expected);
+    reconsider(p, &data).unwrap();
+    let prior = disk(p).unwrap();
+    assert_eq!(prior.reviewed_at, None);
+    assert_eq!(prior.live.days[1], expected);
+    let hints = seed(Some(prior), &data, false);
+    assert_eq!(
+        rolling::Timeline::build(&data, &hints).unwrap().days[1],
+        expected
+    );
+    command(
+        &mut data,
+        &format!("/edit {id} available_windows 11:00-12:00"),
+    )
+    .unwrap();
+    let changed = current(p, &data).unwrap();
+    assert_eq!(changed.live.slots()[&id], vec![(day, 690, 720)]);
+    assert_eq!(changed.reviewed_at, None);
 }

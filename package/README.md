@@ -639,7 +639,7 @@ a model suggestion with a warning. Confirmed windows always apply.
 
 ## Upgrade from alpha.1
 
-The same steps apply to alpha.2 through alpha.9 upgrades. Use a new download directory. Check the checksum and extract only the archive
+The same steps apply to alpha.2 through alpha.10 upgrades. Use a new download directory. Check the checksum and extract only the archive
 for your machine. Stop the service and back up your data and configuration
 before installing. Run these commands from the new extracted directory
 under the original service user. Keep any existing proxy settings.
@@ -690,3 +690,13 @@ Calendar entries and individual project availability apply separately.
 - Energy and preferences rank feasible times. They never block a slot. For
   hard limits on shared work use available_windows on the project or item.
   Item preferences take priority over inherited project preferences.
+
+### Schedule continuity in alpha.10
+
+Open a task, routine or project and choose Allowed hours to replace its
+hard limits. Include all eligible days. For example, 08:00-20:00 requires
+the whole session to finish by 20:00. Preferred hours are flexible.
+The planner reuses the day's assessment across hourly recalculations while
+strategic inputs match. Refresh review asks for new judgment and retains
+earlier slots as preferences. New facts and changed advice can move work.
+Journey and model capture descriptions can span several lines.

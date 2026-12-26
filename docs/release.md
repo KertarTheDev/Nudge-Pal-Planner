@@ -69,3 +69,7 @@ optional stops, protected appointments, paired ideas and undo of a travel
 observation. Check Telegram question continuation, typing cancellation and
 the amended model policy. Reapprove each workspace under the service
 environment. The service unit and existing workspace layout remain compatible.
+
+For alpha.10 verify hourly reflow, restart, explicit review, new restrictions,
+guided hours and multiline descriptions. Reapprove the updated conversation
+policy for each workspace. No workspace conversion or unit changes are needed.
